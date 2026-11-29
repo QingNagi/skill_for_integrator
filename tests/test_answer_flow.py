@@ -87,12 +87,129 @@ class PartialRegistrationTests(unittest.TestCase):
         self.assertIn('"Q1"', ledger)
         self.assertNotIn('"Q2"', ledger)
 
+    def test_each_accepted_answer_is_bound_to_its_own_ledger_entry(self):
+        result = self.answer("所供规范适用且已核对。已核对原始记录，B.xlsx 的数据属于本批。")
+        self.assertNotIn("rejected", result)
+        answers = self.job.read("answers.json")
+        events = [json.loads(line) for line in Path(self.job.p("decisions.jsonl")).read_text("utf-8").splitlines()]
+        from dilib.decisions import answer_binding
+        self.assertEqual([item["id"] for item in events[-1]["answers"]], ["Q1", "Q2"])
+        for item in events[-1]["answers"]:
+            answer = answers[item["key"]]
+            self.assertEqual(answer["source"], "agent_relay")
+            self.assertEqual(answer["receipt_version"], 2)
+            self.assertEqual(item["binding"], answer_binding(answer))
+
     def test_nothing_is_registered_when_every_answer_lacks_its_reply(self):
         result = self.answer("是")
         self.assertEqual([item["id"] for item in result["rejected"]], ["Q1", "Q2"])
         self.assertIn("没有登记任何回答", result["reason"])
         self.assertFalse(self.job.read("answers.json"))
         self.assertFalse(Path(self.job.p("decisions.jsonl")).exists())
+
+    def test_a_sentence_about_the_program_list_does_not_confirm_the_batch(self):
+        # D-001: the request says which file gives the segment order; it says nothing about the batch.
+        result = self.answer("本批测试程序清单.csv 是真实执行顺序和别名的依据。")
+        self.assertEqual([item["id"] for item in result["rejected"]], ["Q1", "Q2"])
+        self.assertIn("没有登记任何回答", result["reason"])
+        self.assertFalse(self.job.read("answers.json"))
+        self.assertFalse(Path(self.job.p("decisions.jsonl")).exists())
+
+
+class SourceCheckSuggestionTests(unittest.TestCase):
+    MANIFEST_ONLY = "本批测试程序清单.csv 是真实执行顺序和别名的依据，可作为 answer --evidence 附件一次登记。"
+    CHECKED = "已核对原始记录，所用测试数据属于本批。"
+    QUESTION = [{"id": "Q1", "key": "src:verify:S2", "topic": "来源核对", "question": "请核对本批原始记录", "recommended": 0,
+                 "options": [{"label": "缺少本批记录，实测值暂留空", "effect": {"ok": False}},
+                             {"label": "已核对原始记录，所用测试数据属于本批", "effect": {"ok": True}}]}]
+
+    @staticmethod
+    def job(task):
+        return SimpleNamespace(data={"task": task, "target": {"path": os.getcwd()}, "sources": []},
+                               read=lambda name, default=None: default, dir=os.getcwd())
+
+    def suggest(self, task):
+        from dilib.suggestions import suggest
+        return suggest(self.job(task), [dict(q) for q in self.QUESTION])
+
+    def test_manifest_sentence_leaves_the_source_check_to_the_user(self):
+        result = self.suggest(self.MANIFEST_ONLY)
+        self.assertEqual([item["id"] for item in result["needs_user"]], ["Q1"])
+        self.assertEqual(result["suggested_answers"], [])
+        self.assertIsNone(result["suggested_args"])
+
+    def test_completion_clause_can_mention_the_manifest_and_measurements(self):
+        result = self.suggest("我已逐项核对工作簿，B.xlsx 数据属于本批并与测试程序清单一致。")
+        self.assertEqual([(item["id"], item["choice"]) for item in result["suggested_answers"]], [("Q1", 2)])
+
+    def test_review_statement_is_suggested_with_its_sentence(self):
+        result = self.suggest(self.MANIFEST_ONLY + self.CHECKED)
+        self.assertEqual([(a["id"], a["choice"]) for a in result["suggested_answers"]], [("Q1", 2)])
+        self.assertEqual(result["suggested_answers"][0]["basis"], self.CHECKED.rstrip("。"))
+        self.assertEqual(result["needs_user"], [])
+
+
+class ValueReplyScopeTests(unittest.TestCase):
+    """A reply about one parameter confirms that parameter only; a convention said for nobody in
+    particular holds for all of them."""
+    @staticmethod
+    def limits(sign):
+        return {"kind": "limits", "sign": sign, "unit": "mV"}
+    OTHERS = ("VIH", "VIH_Vnorm", "VIL", "VIL_Vnorm", "VTL", "VTL_Vnorm", "VTH+", "VTH+_Vnorm", "VTH-")
+    GOLDEN = ("VIH、VIL、DR：1 是通过标志，填“合格”。VTH+、VTH- 按本单位记录惯例填判定；"
+              "VTL 的数据是阈值的绝对值，判定时按负值比较。")
+
+    @classmethod
+    def names(cls, symbol, *labels):
+        from dilib.decisions import value_names
+        return value_names("td:interpret:%s:S2:T0.D1:Sheet1" % symbol, {"source_labels": list(labels)})
+
+    def settled(self, key, effect, quote, *labels, choice=2):
+        from dilib.decisions import needs_reviewer_reply, value_names
+        names = value_names(key, {"source_labels": list(labels)})
+        return not needs_reviewer_reply(key, effect, "", quote, refs=("Q7",), choice=choice, names=names, others=self.OTHERS)
+
+    def test_names_come_from_the_key_and_the_source_labels(self):
+        self.assertEqual(set(self.names("VTH-", "VTL_Vnorm")), {"VTH-", "VTL_Vnorm", "VTL"})
+        self.assertEqual(set(self.names("VIH", "VIH_Vnorm")), {"VIH", "VIH_Vnorm"})
+
+    def test_judgement_without_a_polarity_word_confirms_the_signed_reading(self):
+        # The preset reply of the golden sample: the reviewer says "填判定" and nobody says "带符号".
+        self.assertTrue(self.settled("td:interpret:VTH+:S2:T0.D1:Sheet1", self.limits("signed"), self.GOLDEN, "VTH+_Vnorm"))
+
+    def test_polarity_is_read_from_the_sentence_about_that_parameter(self):
+        self.assertTrue(self.settled("td:interpret_if:9f3a:VTH-:S2:T0.D1:Sheet1", self.limits("negate"), self.GOLDEN, "VTL_Vnorm"))
+        for quote in ("VTH- 带符号的原始值与限值比较，填写判定。", "全部与限值比较后填判定。"):
+            self.assertFalse(self.settled("td:interpret_if:9f3a:VTH-:S2:T0.D1:Sheet1", self.limits("negate"), quote, "VTL_Vnorm"))
+        # Absolute values stated for VTH+ contradict the signed option chosen for it.
+        self.assertFalse(self.settled("td:interpret:VTH+:S2:T0.D1:Sheet1", self.limits("signed"),
+                                      "VTH+ 的数据是绝对值，与限值比较后填判定。", "VTH+_Vnorm"))
+
+    def test_a_convention_stated_for_another_parameter_does_not_confirm_this_one(self):
+        self.assertFalse(self.settled("td:interpret:VTH+:S2:T0.D1:Sheet1", self.limits("signed"),
+                                      "VTL 的数据是阈值的绝对值，与限值比较后填判定。", "VTH+_Vnorm"))
+        flags = {"kind": "flags", "pass_code": 1}
+        self.assertTrue(self.settled("td:interpret:VIH:S2:T0.D1:Sheet1", flags, "VIH：1 表示通过。", "VIH_Vnorm"))
+        self.assertFalse(self.settled("td:interpret:DR:S2:T0.D1:Sheet1", flags, "VIH：1 表示通过。"))
+        self.assertTrue(self.settled("td:interpret:DR:S2:T0.D1:Sheet1", flags, "0/1 都表示通过标志，1 为通过。"))
+
+    def test_polarities_are_separate_even_in_the_same_sentence(self):
+        quote = "VTH+ 用带符号实测值填判定，VTH- 是绝对值，按负值比较填判定。"
+        self.assertTrue(self.settled("td:interpret:VTH+:S2", self.limits("signed"), quote))
+        self.assertTrue(self.settled("td:interpret:VTH-:S2", self.limits("negate"), quote, "VTL_Vnorm"))
+        self.assertFalse(self.settled("td:interpret:VTH+:S2", self.limits("negate"), quote))
+        self.assertFalse(self.settled("td:interpret:VTH-:S2", self.limits("signed"), quote, "VTL_Vnorm"))
+
+    def test_conflicting_flags_and_sign_rules_are_rejected(self):
+        quote = "VTH+ 用带符号实测值填判定；VTH+ 是绝对值，按负值比较填判定。"
+        for sign in ("signed", "negate"):
+            self.assertFalse(self.settled("td:interpret:VTH+:S2", self.limits(sign), quote))
+
+    def test_the_hint_names_the_missing_convention(self):
+        from dilib.decisions import reply_hint
+        self.assertIn("判定", reply_hint("td:interpret:VTH+:S2", self.limits("signed"), qid="Q10", choice=3))
+        self.assertIn("绝对值", reply_hint("td:interpret:VTH-:S2", self.limits("negate"), qid="Q8", choice=4))
+        self.assertIn("1 表示通过", reply_hint("td:interpret:VIH:S2", {"kind": "flags", "pass_code": 1}, qid="Q9", choice=2))
 
 
 @unittest.skipUnless(HAVE_OFFICE_LIBS, "python-docx 和 openpyxl 用于生成盲测题")
@@ -156,6 +273,44 @@ class BlindCaseFlowTests(unittest.TestCase):
         score = self.bv.metrics(self.key, Path(result["draft"]))
         self.assertEqual((score["correct_fills"], score["wrong_fills"], score["missed_fills"]), (18, 0, 0))
 
+    @staticmethod
+    def id_of(form):
+        return form["question"].split(" ", 1)[0]
+
+    def test_default_draft_leaves_out_follow_ups_of_an_unconfirmed_source_check(self):
+        # The recommended choice of a source check is "not confirmed". Its follow-ups then have no
+        # effect, so they must not be reported as questions answered by default.
+        first = self.call("run", "--json", "-t", "模板.docx", "-s", "详细规范.docx", "-s", "测量表.xlsx", "--task", self.task)
+        gate = next(iter(first["question_groups"]))
+        self.assertTrue(first["question_groups"][gate])
+        job = Path(first["job"])
+        result = self.call("draft", job, "--defaults", "--user-quote", "同意全部按推荐默认处理", "--json")
+        self.assertEqual(result["status"], "draft_ready")
+        defaults = [item["key"] for item in json.loads((job / "job.json").read_text("utf-8"))["unverified"][Path(result["draft"]).name]
+                    if item.get("kind") == "default"]
+        keys = {q["id"]: q["key"] for q in json.loads((job / "questions.json").read_text("utf-8"))}
+        self.assertEqual(defaults, [keys[gate]])
+
+    def test_follow_up_answers_are_asked_again_when_the_source_check_changes(self):
+        first = self.call("run", "--json", "-t", "模板.docx", "-s", "详细规范.docx", "-s", "测量表.xlsx", "--task", self.task)
+        gate = next(iter(first["question_groups"]))
+        children = first["question_groups"][gate]
+        self.assertTrue(children)
+        job = Path(first["job"])
+        picks = ["%s=%d" % (self.id_of(form), int(form["options"][0]["description"][2:])) for form in first["all_questions"]
+                 if self.id_of(form) in children]
+        # Round 1: the check is answered "no record" while every follow-up is answered "leave blank".
+        kept = self.call("answer", job, "%s=1" % gate, *picks, "--user-quote", "本批记录还没找到，先全部留空。", "--json")
+        self.assertEqual((kept["status"], kept["pending"]), ("planned", 0))
+        # Round 2: the check is confirmed. The earlier "leave blank" answers were given under another
+        # answer to the check and take effect silently unless they are asked again.
+        result = self.call("answer", job, "%s=2" % gate, "--user-quote", "已核对原始记录，所用测试数据属于本批。", "--json")
+        self.assertEqual(result["status"], "needs_answers")
+        asked = {self.id_of(form) for form in result["all_questions"]}
+        self.assertTrue(set(children) <= asked, (sorted(set(children) - asked)))
+        self.assertEqual(set(result.get("reconfirm") or []), set(children))
+        self.assertIn("重新确认", result["reason"])
+
     def test_batch_rows_keep_facts_and_the_batch_gets_one_command(self):
         manifest = self.work / "case" / "清单.json"
         manifest.write_text(json.dumps([{"target": "模板.docx", "sources": ["详细规范.docx", "测量表.xlsx"]}],
@@ -172,6 +327,30 @@ class BlindCaseFlowTests(unittest.TestCase):
         self.assertNotIn("next_action", row)
         self.assertTrue(row["review_required"])
         self.assertIn("核对：", Path(result["delivery_report"]).read_text("utf-8"))
+
+
+class GroupedFollowUpTests(unittest.TestCase):
+    @staticmethod
+    def job():
+        return SimpleNamespace(dir=os.getcwd(), p=lambda name: name, data={"task": "", "target": {"path": ""}, "sources": []},
+                               read=lambda name, default=None: default)
+
+    @staticmethod
+    def question(qid, key, topic, **extra):
+        return dict(extra, id=qid, key=key, topic=topic, question="请核对" + topic, recommended=0,
+                    options=[{"label": "留空", "effect": {}}, {"label": "已核对", "effect": {}}])
+
+    def test_follow_ups_name_every_pending_check_they_depend_on(self):
+        from dilib.workflow import plan_result
+        gates = [self.question("Q1", "src:spec:A,B", "规范适用"), self.question("Q2", "src:verify:S2", "来源核对")]
+        child = self.question("Q3", "td:units:x", "测量单位", conditional_on="src:verify:S2",
+                              requires=["src:spec:A,B", "src:verify:S2"], preview=True)
+        shown = plan_result(self.job(), {"questions": gates + [child]})["all_questions"][2]["question"]
+        self.assertTrue(shown.startswith("Q3 （Q1、Q2 确认后生效，可一并回答）"), shown)
+        # Once the specification check is answered, only the source check is named.
+        gates[0]["answered"] = True
+        shown = plan_result(self.job(), {"questions": gates + [child]})["all_questions"][1]["question"]
+        self.assertTrue(shown.startswith("Q3 （Q2 确认后生效，可一并回答）"), shown)
 
 
 class ReadbackAlignmentTests(unittest.TestCase):

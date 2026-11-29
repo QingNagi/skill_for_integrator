@@ -10,6 +10,25 @@ import time
 import uuid
 
 
+def claude_environment():
+    env = {k: v for k, v in os.environ.items()
+           if k not in {"CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_PROJECT_DIR"}}
+    if os.name != "nt" or env.get("CLAUDE_CODE_GIT_BASH_PATH"):
+        return env
+
+    import winreg
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(hive, r"Software\GitForWindows") as key:
+                shell = Path(winreg.QueryValueEx(key, "InstallPath")[0]) / "bin" / "bash.exe"
+        except OSError:
+            continue
+        if shell.is_file():
+            env["CLAUDE_CODE_GIT_BASH_PATH"] = str(shell)
+            break
+    return env
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path)
@@ -52,7 +71,7 @@ def main():
     before = time.monotonic()
     try:
         run = subprocess.run(command, cwd=project, input=prompt.encode("utf-8"),
-                             capture_output=True, timeout=args.timeout)
+                             capture_output=True, timeout=args.timeout, env=claude_environment())
         stdout, stderr, status = run.stdout, run.stderr, run.returncode
     except subprocess.TimeoutExpired as exc:
         stdout, stderr, status = exc.stdout or b"", exc.stderr or b"", 124

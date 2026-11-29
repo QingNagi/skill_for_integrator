@@ -3,8 +3,8 @@
 从仓库根目录构建源码 ZIP，在 PowerShell 7.2 以上运行官方静态检查。CI 在每次 push 和 pull request 上运行相同入口，保存 ZIP、SHA-256、无基线 SkillSpector JSON 和带基线的 SkillEvaluator JSON、HTML、Markdown。各次运行使用独立目录。[CI 工作流](../.github/workflows/skill-source-tier1.yml)
 
 ```powershell
-python -B tools/build_offline_bundle.py --platform source --tag 1.3.0 --out ../release
-./qa/run-tier1.ps1 -SourceGate -ScannerDiagnostics -PreviousVersion 1.2.0 -Package ../release/traced-template-fill-1.3.0-source.zip
+python -B tools/build_offline_bundle.py --platform source --tag 1.4.0 --out ../release
+./qa/run-tier1.ps1 -SourceGate -ScannerDiagnostics -PreviousVersion 1.3.0 -Package ../release/traced-template-fill-1.4.0-source.zip
 $LASTEXITCODE
 ```
 

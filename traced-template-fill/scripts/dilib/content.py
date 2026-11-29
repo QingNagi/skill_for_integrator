@@ -3,6 +3,7 @@
    设计目标：模型只看提纲与局部片段，不读整份文件 —— 节省 token、避免上下文溢出。"""
 from __future__ import annotations
 
+from functools import cached_property
 import hashlib
 import os
 import re
@@ -113,6 +114,11 @@ class Model:
             if b["t"] == "tbl":
                 for c in b["cells"]:
                     self.cells["%s.R%d.C%d" % (b["id"], c["r"], c["c"])] = c
+
+    @cached_property
+    def document_identity(self):
+        from .identity import document_identity
+        return document_identity(self)
 
     @property
     def kind(self):

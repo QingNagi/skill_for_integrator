@@ -8,6 +8,12 @@ LABELS = {
     "date": r"(?:试验|测试|检验)日期|test\s*date",
 }
 
+LABEL_PATTERNS = {
+    key: (re.compile(r"(?<![\w])(?:" + pattern + r")(?:\s*[：:=]\s*|\s+)([A-Za-z0-9][A-Za-z0-9./_-]*)", re.I),
+          re.compile(r"(?:" + pattern + r")\s*[：:]?", re.I))
+    for key, pattern in LABELS.items()
+}
+
 
 def model_codes(text):
     return {code for code in MODEL.findall(str(text)) if len(code) >= 6}
@@ -32,11 +38,11 @@ def identity_fields(rows):
             text = str(cell or "").strip()
             if not text:
                 continue
-            for key, pattern in LABELS.items():
-                match = re.search(r"(?<![\w])(?:" + pattern + r")(?:\s*[：:=]\s*|\s+)([A-Za-z0-9][A-Za-z0-9./_-]*)", text, re.I)
+            for key, (in_cell, label_only) in LABEL_PATTERNS.items():
+                match = in_cell.search(text)
                 if match:
                     raw = match[1]
-                elif re.fullmatch(r"(?:" + pattern + r")\s*[：:]?", text, re.I) and index + 1 < len(row):
+                elif index + 1 < len(row) and label_only.fullmatch(text):
                     raw = str(row[index + 1] or "").strip()
                 else:
                     continue
@@ -45,6 +51,11 @@ def identity_fields(rows):
                 elif raw and len(raw) <= 80:
                     fields[key].add(raw)
     return fields
+
+
+def identity_of(model):
+    cached = getattr(model, "document_identity", None)
+    return document_identity(model) if cached is None else cached
 
 
 def document_identity(model):

@@ -128,7 +128,7 @@ def kv_items(paras):
 
 
 class Planner(TablePlanningMixin):
-    def __init__(self, job, answers=None, learned=None, aliases=None, manual_ops=None, rules_override=None):
+    def __init__(self, job, answers=None, learned=None, aliases=None, manual_ops=None, rules_override=None, *, analysis=None):
         self.job = job
         self.T = job.target_model()
         self.src = job.source_models()
@@ -140,7 +140,7 @@ class Planner(TablePlanningMixin):
         self.rules_override = rules_override or {}
         self.ops, self.questions, self.summary, self.report = [], [], [], {"fills": [], "unfilled": [], "ignored": [],
                                                                             "warnings": [], "measurement_targets": {}}
-        self.an = analyze(self.T)
+        self.an = analyze(self.T) if analysis is None else analysis
         self.rules, self.rule_why = task_rules(self.task)
         self.rules.update(self.rules_override)
         self.n = 0
@@ -208,7 +208,7 @@ class Planner(TablePlanningMixin):
         if len(books) == 1 and measurements:
             for book in books.values():
                 for sheet in book.m.get("sheets", []):
-                    data_codes.update(identity.sheet_identity(book, sheet, identity.document_identity(self.T))["model"])
+                    data_codes.update(identity.sheet_identity(book, sheet, identity.identity_of(self.T))["model"])
         if measurements and not self.spec_evidence(data_codes):
             q = next(q for q in self.questions if q["key"].startswith("src:spec:"))
             # Batch identity can be reviewed in the same turn as the specification.
@@ -235,9 +235,9 @@ class Planner(TablePlanningMixin):
             self.plan_fields()
             self.apply_manual()
             self.report_sections()
-        self.check_unread()
-        self.check_ocr()
         if not self._previewing:
+            self.check_unread()
+            self.check_ocr()
             # Specification and batch checks gate the measurement plan: list what follows them now.
             self.preview_followups()
         self.report['stale'] = self.stale
@@ -256,7 +256,7 @@ class Planner(TablePlanningMixin):
             if option:
                 assumed[q["key"]] = {"effect": option["effect"], "label": option["label"]}
         shadow = Planner(self.job, answers=assumed, aliases=self.aliases, manual_ops=self.manual,
-                         rules_override=self.rules_override)
+                         rules_override=self.rules_override, analysis=self.an)
         shadow._previewing = True
         try:
             questions = shadow.run()["questions"]

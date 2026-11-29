@@ -33,7 +33,7 @@ jobs:
       - name: Run source gate
         shell: pwsh
         run: |
-          ./qa/run-tier1.ps1 -SourceGate -ScannerDiagnostics -PreviousVersion 1.2.0 `
+          ./qa/run-tier1.ps1 -SourceGate -ScannerDiagnostics -PreviousVersion 1.3.0 `
             -Package "$env:RUNNER_TEMP/release/traced-template-fill-1.4.0-source.zip" `
             -Evaluator "$env:RUNNER_TEMP/evaluator/bin/skillevaluator" `
             -SkillSpector "$env:RUNNER_TEMP/inspector/bin/skillspector" `

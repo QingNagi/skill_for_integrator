@@ -67,7 +67,7 @@ def reply_hint(key, effect, *, requires_program=False, qid="", choice=None):
     elif key.startswith("src:verify:"):
         need = "审核人确认测试数据属于本批，例如“已核对原始记录，数据属于本批”"
     elif key.startswith(VALUE_QUESTIONS):
-        need = "审核人说明该值的含义或填法，例如“1 表示通过”或“按原始实测值填写”；无法说明时选“留空”"
+        need = value_hint(effect) + "；无法说明时选“留空”"
     elif requires_program and "map" in effect and effect["map"] is None:
         need = "审核人说明缺少测试程序清单（段序依据）时如何处理，例如“缺少段序的实测值留空”；有清单时用 --evidence 附上"
     elif effect.get("units"):
@@ -96,19 +96,20 @@ def numbered_reply(words, refs, choice, multiple=False):
     return None
 
 
-def source_confirmation(key, quote, refs, choice, multiple):
+def source_confirmation(key, quote, refs=(), choice=None, multiple=False, *, explicit=False):
     """Check what the quoted reply affirms for this question. Provenance remains agent_relay."""
     words = unicodedata.normalize("NFKC", quote or "").casefold().strip()
     short = words.strip(" \t\r\n.。!！,，")
-    numbered = numbered_reply(words, refs, choice, multiple)
-    if numbered is not None:
-        return numbered
-    if re.fullmatch(r"(?:yes[, ]+)?(?:both|all)(?: (?:are )?(?:confirmed|correct|verified|applicable))?", short):
-        return True
-    if re.fullmatch(r"(?:(?:我|两项|两题|两份|两者|这两项|以上|全部)(?:都|均)?|都)?(?:是的?|对的?|没错|没问题|可以|同意|"
-                    r"确认|已(?:核对|核实|确认|复核)(?:过|了)?|(?:再次|第[二三]次)核实)|"
-                    r"(?:yes|yeah|yep|correct|ok(?:ay)?|confirmed|verified|agreed|i (?:agree|confirm))(?:,? (?:both|please proceed))?", short):
-        return not multiple or bool(re.search(r"都|均|两项|两题|两份|两者|全部|以上|\b(?:both|all)\b", short))
+    if not explicit:
+        numbered = numbered_reply(words, refs, choice, multiple)
+        if numbered is not None:
+            return numbered
+        if re.fullmatch(r"(?:yes[, ]+)?(?:both|all)(?: (?:are )?(?:confirmed|correct|verified|applicable))?", short):
+            return True
+        if re.fullmatch(r"(?:(?:我|两项|两题|两份|两者|这两项|以上|全部)(?:都|均)?|都)?(?:是的?|对的?|没错|没问题|可以|同意|"
+                        r"确认|已(?:核对|核实|确认|复核)(?:过|了)?|(?:再次|第[二三]次)核实)|"
+                        r"(?:yes|yeah|yep|correct|ok(?:ay)?|confirmed|verified|agreed|i (?:agree|confirm))(?:,? (?:both|please proceed))?", short):
+            return not multiple or bool(re.search(r"都|均|两项|两题|两份|两者|全部|以上|\b(?:both|all)\b", short))
 
     spec = key.startswith("src:spec:")
     subject = (r"规范|规格|标准|细则|\bspec(?:ification)?s?\b|\bstandard\b" if spec else
@@ -119,6 +120,8 @@ def source_confirmation(key, quote, refs, choice, multiple):
                r"(?:属于|系|确为|确属|就是|是|来自|取自|对应|匹配|一致).{0,12}(?:本批|这批|该批|同批|同一批|同一组)|"
                r"(?:本批|这批|该批|同批)(?:的)?(?:原始|实测|采集|测试|数据|记录|样品)|(?:确认|核实)(?:为)?本批|"
                r"\b(?:belong(?:s)? to|(?:is|are|comes?|came) from|(?:is|are) (?:for|part of)|matches?|same (?:batch|lot))\b")
+    # Naming the test program list says where the segment order comes from; it is no finding about the batch.
+    listed = re.compile(r"(?:本批|这批|该批)?(?:测试程序清单|测试程序|测试清单|程序清单)(?:\.(?:csv|xlsx?))?")
     uncertain = (r"是否|能否|(?:(?:不|未|尚未|无法|不能|还没|没有|待)(?:能|曾|经|敢|予以)?(?:确定|确认|核实|核对|适用|属于|是|对应|匹配))|"
                  r"不属|不同批|[?？]|\b(?:not|never|unverified|unknown|uncertain|whether|isn't|aren't|doesn't|cannot)\b")
     instruction = r"^(?:(?:请|麻烦|需要|务必|先|要|待|将|把|根据|按照)|(?:please|check|verify|confirm whether|use|copy|fill|populate)\b)"
@@ -126,6 +129,7 @@ def source_confirmation(key, quote, refs, choice, multiple):
     direct_finding = r"(?:本任务|本次|本批)?适用|applicable|it applies"
     affirmed = spec and any(re.fullmatch(direct_finding, c.strip()) for c in clauses)
     for clause in (s.strip() for s in clauses):
+        clause = listed.sub("", clause)
         if not clause or re.search(instruction, clause) or not re.search(subject, clause):
             continue
         if re.search(uncertain, clause):
@@ -134,6 +138,8 @@ def source_confirmation(key, quote, refs, choice, multiple):
             affirmed = True
     if affirmed:
         return True
+    if explicit:
+        return False
     # Common direct replies omit the subject supplied by the displayed question.
     if spec:
         return bool(re.fullmatch(r"(?:(?:本任务|本次|本批|可以)?适用|适用于(?:本任务|本次|本批)|applicable|it applies)", short))
@@ -141,30 +147,90 @@ def source_confirmation(key, quote, refs, choice, multiple):
 
 
 VALUE_QUESTIONS = ("td:interpret:", "td:interpret_if:", "td:val:")
+DOUBTFUL = r"是否|未核|待核|不能确认|不确定|不要|并非|不是|[?？]|\b(?:not|unknown|whether)\b"
 
 
-def value_terms(text):
+def value_names(key, question=None):
+    """Identifiers by which a reply can name the parameter of a value question: its symbol and the
+    sheet labels that hold its readings, with and without the condition suffix."""
+    parts = key.split(":")
+    symbol = ""
+    if len(parts) > 3 and parts[1] == "interpret_if":
+        symbol = parts[3]
+    elif len(parts) > 2 and parts[1] in ("interpret", "val"):
+        symbol = parts[2]
+    names = {symbol} if symbol else set()
+    for label in (question or {}).get("source_labels") or []:
+        names.update((label, label.rsplit("_", 1)[0] if "_" in label else label))
+    return tuple(sorted(names - {""}))
+
+
+DASHES = str.maketrans({"−": "-", "–": "-", "—": "-", "﹣": "-", "－": "-"})
+
+
+def _names(sentence, name):
+    name = "".join(name.casefold().split()).translate(DASHES)
+    if re.fullmatch(r"[a-z][a-z0-9]*[+-]?", name):
+        # VOD is not named by △VOD or DOTVOD, but it is by the label VOD_VOS_… or the reading VOD_Vnorm.
+        return bool(re.search(r"(?<![a-z0-9_+△δ])" + re.escape(name) + r"(?![a-z0-9+\-])", sentence))
+    return name in sentence
+
+
+def _part_terms(part):
     terms = set()
-    for part in re.split(r"[。;；,，\n]|\.\s+", unicodedata.normalize("NFKC", text or "").casefold()):
-        if re.search(r"是否|未核|待核|不能确认|不确定|不要|并非|不是|[?？]|\b(?:not|unknown|whether)\b", part):
-            continue
-        for digit, result in re.findall(r"(?<!\d)([01])\s*(?:均|都)?(?:表示|代表|为|是|即|对应|填|=|means?|is|indicates?)\s*[“\"']?"
-                                       r"(通过|合格|成功|失败|不通过|不合格|pass(?:ed)?|fail(?:ed)?)", part):
-            passed = result in ("通过", "合格", "成功", "pass", "passed")
-            terms.add("pass%d" % (int(digit) if passed else 1-int(digit)))
-        if re.search(r"实测(?:读数|数值|值)|原始(?:测量|实测|读数|数值)|测量(?:数值|值)|原样(?:填|记录)|"
-                     r"\b(?:raw|measured|measurement) (?:values?|readings?|numbers?|measurements?)\b", part):
-            terms.add("measurement")
-        if re.search(r"相反极性|按负值|取负|取反|反转极性|绝对值|\b(?:negat(?:e|ed)|invert|absolute value)\b", part):
-            terms.add("negate")
-        if re.search(r"带符号|保留.{0,5}(?:符号|正负)|原(?:始)?符号|\bsigned\b", part):
-            terms.add("signed")
-        if re.search(r"(?:填|记|写|做|算)(?:写)?判定|与限值比较|按限值|\b(?:judg(?:e)?ment|compare.{1,12}limits?)\b", part):
-            terms.add("limits")
+    for digit, result in re.findall(r"(?<!\d)([01])\s*(?:均|都)?(?:表示|代表|为|是|即|对应|填|=|means?|is|indicates?)\s*[“\"']?"
+                                    r"(通过|合格|成功|失败|不通过|不合格|pass(?:ed)?|fail(?:ed)?)", part):
+        passed = result in ("通过", "合格", "成功", "pass", "passed")
+        terms.add("pass%d" % (int(digit) if passed else 1 - int(digit)))
+    if re.search(r"实测(?:读数|数值|值)|原始(?:测量|实测|读数|数值)|测量(?:数值|值)|原样(?:填|记录)|"
+                 r"\b(?:raw|measured|measurement) (?:values?|readings?|numbers?|measurements?)\b", part):
+        terms.add("measurement")
+    if re.search(r"相反极性|按负值|取负|取反|反转极性|绝对值|\b(?:negat(?:e|ed)|invert|absolute value)\b", part):
+        terms.add("negate")
+    if re.search(r"带符号|保留.{0,5}(?:符号|正负)|原(?:始)?符号|\bsigned\b", part):
+        terms.add("signed")
+    if re.search(r"(?:填|记|写|做|算)(?:写)?判定|与限值比较|按限值|\b(?:judg(?:e)?ment|compare.{1,12}limits?)\b", part):
+        terms.add("limits")
     return terms
 
 
-def value_confirmation(effect, quote, refs, choice):
+def value_terms(text, names=(), others=()):
+    """Conventions the text states for the parameters in ``names``.
+
+    A sentence counts for a parameter when it names it. A sentence that names no parameter at all
+    ("1 表示通过") states a convention that holds for every one. A sentence about some other parameter
+    of ``others`` says nothing about this one, so the absolute values of VTL never settle VTH+.
+    """
+    sentences = re.split(r"[。;；\n]|\.\s+", unicodedata.normalize("NFKC", text or "").casefold().translate(DASHES))
+    confirmed = set()
+    for sentence in sentences:
+        scope = ()
+        for part in re.split(r"[,，]", sentence):
+            named = {n for n in (*others, *names) if _names(part, n)}
+            if named:
+                scope = named
+            if not re.search(DOUBTFUL, part) and (not names or not scope or any(n in scope for n in names)):
+                confirmed |= _part_terms(part)
+    return confirmed
+
+
+def value_hint(effect):
+    """The statement a reviewer has to give for this kind of value question."""
+    mode = effect.get("kind") or effect.get("mode")
+    if mode == "flags":
+        return "审核人说明标志的含义，例如“%s 表示通过”" % effect.get("pass_code", 1)
+    if mode == "limits":
+        if effect.get("sign") == "negate":
+            return "审核人说明数据的极性，例如“数据记录的是绝对值，按负值比较后填判定”"
+        return "审核人说明该值的填法，例如“与限值比较后填判定”；数据记录的是绝对值时请一并说明"
+    if mode == "negate":
+        return "审核人说明数据的极性，例如“数据记录的是绝对值，按负值填写”"
+    if mode in ("raw", "measurement"):
+        return "审核人说明该值的填法，例如“按原始实测值填写”"
+    return "审核人说明该值的含义或填法"
+
+
+def value_confirmation(effect, quote, refs, choice, names=(), others=()):
     mode = effect.get("kind") or effect.get("mode")
     if mode == "blank":
         return True
@@ -177,17 +243,25 @@ def value_confirmation(effect, quote, refs, choice):
     elif mode == "flags":
         required = {"pass%s" % effect.get("pass_code")}
     elif mode == "limits":
-        required = {"limits", effect.get("sign")}
+        # "填判定" compares the readings as recorded. Taking them for absolute values is the exception
+        # and has to be said for this very parameter.
+        required = {"limits"} | ({"negate"} if effect.get("sign") == "negate" else set())
     elif mode in ("raw", "measurement"):
         required = {"measurement"}
     elif mode == "negate":
         required = {"negate"}
     else:
         return False
-    confirmed = value_terms(words)
+    confirmed = value_terms(words, names, others)
     for code in ("pass0", "pass1"):
         if code in required and ({'pass0', 'pass1'} - {code}) & confirmed:
             return False
+    stated = {"negate", "signed"} & confirmed
+    if effect.get("sign", "signed") == "negate":
+        if "signed" in stated:
+            return False
+    elif mode in ("limits", "raw", "measurement") and "negate" in stated:
+        return False
     return bool(required) and required <= confirmed
 
 
@@ -212,18 +286,23 @@ def stored_reply_needed(key, rec, task, question_id):
     indices = rec.get("choice") or []
     choice = indices[0] + 1 if len(indices) == 1 and isinstance(indices[0], int) else None
     return needs_reviewer_reply(key, rec.get("effect"), task, rec.get("user_quote"),
-                                refs=(question_id, rec.get("quoted_id")), choice=choice)
+                                refs=(question_id, rec.get("quoted_id")), choice=choice,
+                                names=tuple(rec.get("names") or ()), others=tuple(rec.get("others") or ()))
 
 
-def needs_reviewer_reply(key, effect, task, quote, *, requires_program=False, refs=(), choice=None, multiple=False):
-    """A request to fill a form does not attest to the identities or conventions subsequently queried."""
+def needs_reviewer_reply(key, effect, task, quote, *, requires_program=False, refs=(), choice=None, multiple=False,
+                         names=None, others=()):
+    """A request to fill a form does not attest to the identities or conventions subsequently queried.
+
+    ``names`` are the identifiers of the parameter a value question is about and ``others`` those of
+    every other one, so a reply about one parameter settles that parameter only."""
     if not isinstance(effect, dict):
         return False
     if ((key.startswith("src:spec:") and effect.get("applicable") is True)
             or (key.startswith("src:verify:") and effect.get("ok") is True)):
         return not source_confirmation(key, quote, refs, choice, multiple)
     if key.startswith(VALUE_QUESTIONS):
-        return not value_confirmation(effect, quote, refs, choice)
+        return not value_confirmation(effect, quote, refs, choice, value_names(key) if names is None else names, others)
     context = bool(effect.get("units") or effect.get("conditions") or effect.get("no_suffix") == "keep")
     omit_segments = requires_program and "map" in effect and effect["map"] is None
     if not (context or omit_segments or (protected_question(key) and (effect.get("ok") or effect.get("applicable")))):

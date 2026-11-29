@@ -20,7 +20,7 @@
 sh /交接/install.sh --project-root /工作/验证项目
 ~~~
 
-Windows 的执行策略不允许运行 `.ps1` 时，在交付目录的 cmd 窗口运行 `install.cmd -ProjectRoot D:\验证项目`。它只为这一次调用放行 `install.ps1`，摘要核对照常进行；`install.cmd` 本身也列在 SHA256SUMS 中。
+Windows 也可在交付目录的 cmd 窗口运行 `install.cmd -ProjectRoot D:\验证项目`。该入口沿用本机配置的 PowerShell 执行策略，安装过程仍核对 SHA-256。单位限制本地脚本执行时，请由管理员使用其批准的部署方式。
 
 两个命令都指定已有项目目录。需要当前账号的所有项目共用时，使用 `-User` 或 `--user` 选择主目录。已有 Python 3.10+ 且只需源码能力时加 `-SourceOnly` 或 `--source-only`。双包安装可在没有系统 Python 的机器上从已校验的运行时提取解释器。
 
@@ -224,7 +224,7 @@ traced-template-fill/
    结果列出每道题的提交次数、退回次数、首轮问题和判分；错填必须为 0。有 Claude Code 环境时再用 `qa/run_blind_variants.py` 跑真实模型。
 4. **改版本号。** 同时修改 `SKILL.md` 的 `metadata.version` 和 `scripts/dilib/__init__.py` 的 `__version__`，例如 `1.4.0-本单位.1`，并在 CHANGELOG 记录改动。
 5. **安装。**
-   - 只处理 DOCX/XLSX 和带文字层的 PDF，且目标机有 Python 3.10+：把修改后的 `traced-template-fill/` 整个目录放到项目的 `.claude/skills/`（Codex 为 `.agents/skills/`）。该项目以前装过配对运行时的，先把旧技能目录和项目下的 `.traced-template-fill/` 移到备份位置，否则启动器仍会用运行时里的旧副本。
+   - 只需要源码能力且目标机有 Python 3.10+ 时，用同版源码包和安装器加 SourceOnly 参数。安装器会备份旧技能和原运行时入口，确保项目调用当前源码。PDF 文字提取需要另备相应 Python 依赖。
    - 需要 OCR 等完整运行时：按仓库 README“源码、精简包和离线套装”一节，用同一个版本号重新构建技能 ZIP、平台运行时和安装脚本，再用 `install.cmd`、`install.ps1` 或 `install.sh` 安装。新运行时会登记修改后技能文件的摘要。
 6. **回退。** 安装器把旧版整目录备份在 `.traced-template-fill/backups/<时间与编号>/`。源码方式请自行保留旧目录。把备份目录放回原位置，重新开启会话即可。用 git 管理时，`git revert` 对应提交后重新构建。
 7. **评审。** 自定义版本是新的软件包，按单位要求重新做安全评审和 Tier 1 门禁，记录改动人和改动原因。

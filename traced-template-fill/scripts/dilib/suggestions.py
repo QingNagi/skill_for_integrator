@@ -8,7 +8,7 @@ import csv
 import os
 import re
 
-from .decisions import needs_reviewer_reply, protected_question
+from .decisions import source_confirmation, needs_reviewer_reply, protected_question
 
 SAMPLE_BY_ID = r"按样品(?:编号|号)|样品(?:编号|号)(?:一一)?对应|忽略模板(?:中|里)?没有的样品|而非列(?:的)?顺序|不按列(?:的)?顺序"
 SEGMENTS = (r"段序|分段|段的?归属", r"留空|不填|省略|跳过")
@@ -65,7 +65,7 @@ def suggest_one(job, q, sents, manifest):
         flag = "ok" if key.startswith("src:verify:") else "applicable"
         idx = _option(q, lambda o: o["effect"].get(flag) is True)
         for s in sents if idx is not None else ():
-            if not needs_reviewer_reply(key, q["options"][idx]["effect"], task, s):
+            if source_confirmation(key, s, explicit=True):
                 return idx, s, "task"
     elif key.startswith("td:samplemap"):
         s, idx = next((s for s in sents if re.search(SAMPLE_BY_ID, s)), None), _option(q, lambda o: "samplemap" in o["effect"])

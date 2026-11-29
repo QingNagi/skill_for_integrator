@@ -204,13 +204,20 @@ def plan_result(job, plan):
         parent = ids.get(q.get("conditional_on"))
         if parent:
             groups.setdefault(parent, []).append(q["id"])
-            if q.get("preview"):
-                q = dict(q, question="（%s 确认后生效，可一并回答）%s" % (parent, q["question"]))
+        if q.get("preview"):
+            # Name every check still open that the follow-up depends on, not only the last one.
+            checks = [ids[key] for key in [q.get("conditional_on"), *(q.get("requires") or [])] if key in ids]
+            checks = sorted(set(checks), key=lambda qid: int(qid[1:]))
+            if checks:
+                q = dict(q, question="（%s 确认后生效，可一并回答）%s" % ("、".join(checks), q["question"]))
         shown.append(q)
     result = {"status": "needs_answers" if remaining else "planned", "question_groups": groups, "job": job.dir,
               "next_action": "ask_user" if remaining else "draft",
               "pending": len(remaining), "questions": ask_form(shown[:4]), "all_questions": ask_form(shown, full=True),
               "details": job.p("questions.md")}
+    again = [ids[key] for key in plan.get("reconfirm") or [] if key in ids]
+    if again:
+        result.update(reconfirm=again, reason="来源核对的选择在回答之后发生变化，%s 需要重新确认" % "、".join(again))
     if remaining and hasattr(job, "data"):
         from .suggestions import suggest
         result.update(suggest(job, remaining))

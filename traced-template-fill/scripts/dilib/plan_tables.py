@@ -384,7 +384,7 @@ class TablePlanningMixin:
                     cid = "%s.R%d.C%d" % (t["id"], row["row"], col)
                     checks[cid] = res["fills"].get(row["row"], {}).get(sid, {}).get("value", "")
         cells = self.measurement_cells(t, rows, sid_col)
-        template_identity = identity.document_identity(self.T) if hasattr(self.T, "m") else identity.identity_fields([])
+        template_identity = identity.identity_of(self.T) if hasattr(self.T, "m") else identity.identity_fields([])
         book_fields = identity.sheet_identity(md, sheet, template_identity)
         blocks_by_base = {}
         for block in parsed["blocks"]:
@@ -443,7 +443,7 @@ class TablePlanningMixin:
             a: doc.m.get("sha1") for a, doc in self.doc_sources().items()}}
         book_identity = {k: sorted(v) for k, v in book_fields.items()}
         model_evidence = {"template": sorted(template_identity["model"]), "measurements": sorted(book_fields["model"]),
-                          "specifications": {a: sorted(identity.document_identity(doc)["model"]) for a, doc in self.doc_sources().items()}}
+                          "specifications": {a: sorted(identity.identity_of(doc)["model"]) for a, doc in self.doc_sources().items()}}
         label_context = {b["label"]: {"suffix": b["cond"], "units": b["units"], "conditions": b["conditions"]}
                          for b in parsed["blocks"]}
         for row, fill in res["fills"].items():
@@ -727,9 +727,9 @@ class TablePlanningMixin:
 
     def spec_evidence(self, data_models=()):
         target = getattr(self, "T", None)
-        target_codes = identity.document_identity(target)["model"] if target and hasattr(target, "m") else set()
+        target_codes = identity.identity_of(target)["model"] if target and hasattr(target, "m") else set()
         docs = self.doc_sources()
-        spec_codes = set().union(*(identity.document_identity(model)["model"] for model in docs.values()))
+        spec_codes = set().union(*(identity.identity_of(model)["model"] for model in docs.values()))
         data_codes = set(data_models)
         codes = target_codes | spec_codes | data_codes
         key = "src:spec:" + ",".join(sorted(codes) or ["未标明"])
@@ -758,11 +758,11 @@ class TablePlanningMixin:
 
     def verify_data_source(self, alias, md, sheet):
         target = getattr(self, "T", None)
-        template = identity.document_identity(target) if target and hasattr(target, "m") else identity.identity_fields([])
+        template = identity.identity_of(target) if target and hasattr(target, "m") else identity.identity_fields([])
         book = identity.sheet_identity(md, sheet, template)
         codes = self.expected_model_codes(self.doc_sources())
         if not codes:
-            codes = sorted(set().union(*(identity.document_identity(model)["model"] for model in self.doc_sources().values())))
+            codes = sorted(set().union(*(identity.identity_of(model)["model"] for model in self.doc_sources().values())))
         spec_ok = self.spec_evidence(book["model"])
         model_matches = (not codes or set(codes) == book["model"])
         dates_match = not template["date"] or not book["date"] or template["date"] == book["date"]

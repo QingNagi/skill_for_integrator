@@ -48,8 +48,8 @@ def file_details(path):
         info["sha256"] = digest.hexdigest()
     if path.lower().endswith((".docx", ".docm", ".xlsx", ".xlsm")):
         try:
-            with zipfile.ZipFile(path) as archive:
-                core = archive.read("docProps/core.xml")[:65536].decode("utf-8", "replace")
+            with zipfile.ZipFile(path) as archive, archive.open("docProps/core.xml") as core_file:
+                core = core_file.read(65536).decode("utf-8", "replace")
         except (OSError, KeyError, zipfile.BadZipFile, RuntimeError):
             core = ""
         for tag, field in (("cp:revision", "revision"), ("cp:version", "version"), ("dcterms:modified", "saved")):

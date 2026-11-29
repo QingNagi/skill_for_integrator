@@ -22,7 +22,7 @@ from .common import DIError, TOOL_AUTHOR, ensure_dir, out, read_json, setup_cons
 from .content import outline, parse_ref
 from .source_queries import cmd_figure, cmd_outline, cmd_search, cmd_show
 from .decisions import (VALUE_QUESTIONS, answer_binding, protected_question, record_decision, require_quote,
-                        stored_reply_needed, value_option)
+                        stored_reply_needed, value_names, value_option)
 from .draft_review import check_with_office, pending, run_selfcheck, write_report
 from .input_paths import cmd_find, expand_pattern, join_paths, split_paths
 from .job import Job
@@ -70,8 +70,19 @@ def do_plan(job, quiet=False, extra_answers=None):
     rule_sha = evidence.rule_pack(job)["sha256"]
     stale_ans = [k for k, v in answers.items() if isinstance(v, dict)
                  and ((v.get("fp") and v["fp"] != fp) or v.get("rule_sha256", rule_sha) != rule_sha)]
+    # A follow-up listed ahead of a source check was answered under the choice made for that check at
+    # the time. When the check is answered differently later, the follow-up is asked again.
+    def choice(key):
+        rec = answers.get(key)
+        return rec.get("effect") if isinstance(rec, dict) else None
+
+    def moved(rec):
+        gates = rec.get("gates") if isinstance(rec, dict) else None
+        return bool(gates) and any(choice(gate) != effect for gate, effect in gates.items())
+    reconfirm = [k for k, v in answers.items() if moved(v)]
     known_ids = job.data.get("question_ids", {})
-    answers = {k: v for k, v in answers.items() if k not in stale_ans and not stored_reply_needed(k, v, job.data.get("task"), known_ids.get(k))
+    answers = {k: v for k, v in answers.items() if k not in stale_ans and k not in reconfirm
+               and not stored_reply_needed(k, v, job.data.get("task"), known_ids.get(k))
                and not (isinstance(v, dict) and v.get("effect") == {"await_evidence": True})}
     manifest = answers.pop("_program_manifest", None)
     if manifest and evidence.program_manifest_issue(manifest.get("path"), manifest.get("rows", []), job):
@@ -150,6 +161,7 @@ def do_plan(job, quiet=False, extra_answers=None):
     qs.sort(key=lambda q: -q.get("impact_count", 0))
     plan["questions"] = qs
     plan["stale_answers"] = stale_ans
+    plan["reconfirm"] = reconfirm
     evidence.save_plan_facts(job, plan, {**reused, **answers}, manifest)
     report = plan["report"]
     if "measurement_targets" in report:
@@ -191,6 +203,10 @@ def print_plan(job, plan):
     out("规划完成：%s" % job.dir)
     if plan.get("stale_answers"):
         out("  [注意] 输入文件或取值规则在回答之后发生变化：%d 个旧回答已失效，需要重新确认（%s）" % (len(plan["stale_answers"]), "、".join(short(k, 24) for k in plan["stale_answers"][:5])))
+    if plan.get("reconfirm"):
+        known_ids = job.data.get("question_ids", {})
+        out("  [注意] 来源核对的选择在回答之后发生变化：%d 个后续回答需要重新确认（%s）" % (
+            len(plan["reconfirm"]), "、".join(known_ids.get(k) or short(k, 24) for k in plan["reconfirm"][:8])))
     for s in plan["summary"]:
         out("  " + s)
     rep = plan["report"]
@@ -409,6 +425,9 @@ def cmd_answer(a, *, confirmation=None):
         protected_question(byid[i]["key"]) for i in protected_ids if i in byid) > 1
     selected_ids = set()
     rejected, accepted, by_evidence = [], [], []
+    # A reply about one parameter settles that parameter only; keep how every other one can be named.
+    other_names = tuple(sorted({name for other in qs if other["key"].startswith(VALUE_QUESTIONS)
+                                for name in value_names(other["key"], other)}))
     # Labels declared by the registered program list are settled by it. A blanket "leave blank / not yet
     # matched" choice for such a label must not override that evidence (common when answering every
     # question listed in the first round while attaching the list in the same submission).
@@ -484,15 +503,23 @@ def cmd_answer(a, *, confirmation=None):
             choice = idx[0] + 1 if idx and len(idx) == 1 else None
             if unresolved_value or needs_reviewer_reply(q["key"], rec["effect"], job.data.get("task"), quote,
                                     requires_program=q.get("requires_program", False), refs=(qid, rec.get("quoted_id")),
-                                    choice=choice, multiple=multiple):
+                                    choice=choice, multiple=multiple, names=value_names(q["key"], q), others=other_names):
                 # Register the other answers of this submission; report exactly what this one still lacks.
                 missing = reply_hint(q["key"], rec["effect"], requires_program=q.get("requires_program", False),
                                      qid=qid, choice=choice)
                 rejected.append({"id": qid, "topic": q["topic"], "answer": rec["label"], "missing": missing})
                 out("%s 未登记：%s" % (qid, missing))
                 continue
+        if q["key"].startswith(VALUE_QUESTIONS):
+            rec["names"], rec["others"] = list(value_names(q["key"], q)), list(other_names)
         answers[q["key"]] = rec
         accepted.append(qid)
+    for qid in accepted:
+        q = byid[qid]
+        rec = answers[q["key"]]
+        if q.get("requires"):
+            rec["gates"] = {key: answers[key]["effect"] if key in answers else None
+                            for key in q["requires"]}
         if quote:
             rec["source"] = "confirm_cli" if confirmation is not None else "agent_relay"
             rec["user_quote"] = quote
@@ -629,12 +656,13 @@ def generate_draft(job, *, defaults=False, check=False, raw_snapshot=False, disc
     if pend:
         extra = {}
         for _ in range(4):      # 按推荐回答后可能出现新问题，迭代至稳定
-            extra.update(default_answers(pend))
+            applicable = [q for q in pend if not q.get("preview") and q["key"] not in extra]
+            if not applicable:
+                break
+            extra.update(default_answers(applicable))
             plan = do_plan(job, quiet=True, extra_answers=extra)
             pend = [q for q in pending(plan["questions"]) if q["key"] not in extra]
-            if not pend:
-                break
-        if pend:
+        if any(not q.get("preview") for q in pend):
             print_plan(job, plan)
             raise DIError('出现了新的待确认问题。请核对 questions 后再生成草稿。')
         pend = [q for q in plan["questions"] if q.get("defaulted")]
