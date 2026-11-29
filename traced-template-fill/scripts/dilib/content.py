@@ -9,18 +9,11 @@ import os
 import re
 
 from . import office
-from .common import TEXT_DECODER_VERSION, DIError, bigrams, contains_score, ensure_dir, extended_path, file_sha1, read_json, short, write_json
+from .common import TEXT_DECODER_VERSION, DIError, bigrams, contains_score, ensure_dir, file_sha1, read_json, short, write_json
+from .filetypes import DOC_EXT, LEGACY_WORD, SHEET_EXT, LEGACY_SHEET, TEXT_EXT
+from . import fs
 
 MODEL_VERSION = 15
-DOC_EXT = {".docx", ".docm", ".dotx"}
-LEGACY_WORD = {".doc", ".wps", ".wpt", ".rtf", ".dot", ".odt", ".mht"}
-SHEET_EXT = {".xlsx", ".xlsm"}
-LEGACY_SHEET = {".xls", ".et", ".ett", ".ods", ".xlsb"}
-# Only these models depend on decode_text. Their cache entries record the decoder version, so a
-# decoder fix rebuilds them once while DOCX/XLSX/PDF models keep using MODEL_VERSION alone.
-TEXT_EXT = {".csv", ".tsv", ".md", ".markdown", ".txt"}
-
-
 def work_copy(path, cache_dir):
     """返回可直接解析的文件路径（旧格式先转换为 docx/xlsx）。"""
     ext = os.path.splitext(path)[1].lower()
@@ -39,11 +32,11 @@ def work_copy(path, cache_dir):
 
 def load_model(path, cache_dir):
     """读取任意支持的文件 -> 内容模型（按内容哈希缓存）。"""
-    if not extended_path(path).exists():
+    if not fs.exists(path):
         raise DIError("文件不存在：%s" % path)
     sha = file_sha1(path)
     # Equal bytes in two directories can have different relative image links and provenance.
-    location = os.path.normcase(os.path.abspath(path))
+    location = os.path.normcase(os.path.abspath(fs.plain(path)))
     key = sha + "-" + hashlib.sha256(os.fsencode(location)).hexdigest()[:16]
     mpath = os.path.join(ensure_dir(os.path.join(cache_dir, "models")), "%s.json" % key)
     m = read_json(mpath)
@@ -96,8 +89,8 @@ def load_model(path, cache_dir):
     m["_v"] = MODEL_VERSION
     if text_kind:
         m["_text_decoder"] = TEXT_DECODER_VERSION
-    m["path"] = os.path.abspath(path)
-    m["work"] = os.path.abspath(wp)
+    m["path"] = os.path.abspath(fs.plain(path))
+    m["work"] = os.path.abspath(fs.plain(wp))
     m["sha1"] = sha
     m["name"] = os.path.basename(path)
     write_json(mpath, m, compact=True)

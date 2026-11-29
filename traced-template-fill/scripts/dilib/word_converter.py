@@ -1,15 +1,14 @@
 """Convert local legacy Word files using the converter from the machine's registered Office installation."""
-import configparser
 import os
 from pathlib import Path
 import struct
 import subprocess
-import tempfile
 from xml.etree.ElementTree import ParseError
 import zipfile
 
 from .child_process import run_child
-from .common import DIError, extended_path
+from . import fs, stage
+from .common import DIError
 from .ooxml import w
 from .ooxml import validate_package_limits
 from .safe_xml import parse_xml
@@ -18,7 +17,6 @@ from .safe_xml import parse_xml
 _OLE = bytes.fromhex("D0CF11E0A1B11AE1")
 _DOCX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
 _OVERRIDE = "{http://schemas.openxmlformats.org/package/2006/content-types}Override"
-_MAX_ZONE_BYTES = 16 * 1024
 
 
 def _installed_converter():
@@ -32,14 +30,14 @@ def _installed_converter():
                 value, _ = winreg.QueryValueEx(handle, "")
             word = Path(os.path.expandvars(value.strip('"')))
             converter = word.with_name("Wordconv.exe")
-            if word.is_absolute() and word.name.lower() == "winword.exe" and converter.is_file():
+            if word.is_absolute() and word.name.lower() == "winword.exe" and fs.is_file(converter):
                 return str(converter)
         except (OSError, ValueError):
             continue
     return None
 
 
-def _file_block_configured(major):
+def _file_block_configured(major, application="Word"):
     """Let Word evaluate configured Trust Center and administrative File Block settings."""
     if os.name != 'nt':
         return False
@@ -48,7 +46,7 @@ def _file_block_configured(major):
         for view in (winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
             for prefix in (r'SOFTWARE\Microsoft', r'SOFTWARE\Policies\Microsoft'):
                 for section in ('FileBlock', 'FileOpenBlock', 'FileSaveBlock'):
-                    key = prefix + r'\Office\%s.0\Word\Security\%s' % (major, section)
+                    key = prefix + r'\Office\%s.0\%s\Security\%s' % (major, application, section)
                     try:
                         with winreg.OpenKey(hive, key, 0, winreg.KEY_READ | view) as handle:
                             subkeys, values, _ = winreg.QueryInfoKey(handle)
@@ -67,7 +65,7 @@ def _standard_word_binary(source):
     The first directory sector suffices for typical Word saves. Unusual stream
     layouts, templates and earlier Word formats stay with the desktop reader.
     """
-    with source.open('rb') as handle:
+    with fs.open(source, 'rb') as handle:
         header = handle.read(512)
         if len(header) < 512 or header[:8] != _OLE:
             return False
@@ -100,16 +98,8 @@ def _standard_word_binary(source):
 
 def local_windows_path(src):
     """Keep network shares and Office's attachment/Internet caches in their original trust context."""
-    from ctypes import windll
-    resolved = str(extended_path(src).resolve(strict=True))
-    if resolved.startswith("\\\\?\\"):
-        resolved = resolved[4:]
-    path = Path(resolved)
-    unsafe = {'content.outlook', 'content.ie5', 'inetcache', 'temporary internet files'}
-    if (path.is_absolute() and len(path.drive) == 2 and windll.kernel32.GetDriveTypeW(path.anchor) == 3
-            and not unsafe.intersection(p.casefold() for p in path.parts)):
-        return path
-    return None
+    path, zone = stage.check_input(src)
+    return path if zone is None else None
 
 
 def eligible_word_2010_doc(src):
@@ -118,33 +108,20 @@ def eligible_word_2010_doc(src):
         return False
     try:
         path = local_windows_path(src)
-        return path is not None and _standard_word_binary(extended_path(path))
+        return path is not None and _standard_word_binary(path)
     except (OSError, ValueError):
         return False
 
 
 def _local_legacy_document(source):
-    with source.open("rb") as stream:
+    with fs.open(source, "rb") as stream:
         if stream.read(len(_OLE)) != _OLE:
             return False
-    # Leave Internet/Restricted or unrecognized origin metadata to Office's protected-file workflow.
-    try:
-        with open(str(source) + ":Zone.Identifier", "rb") as stream:
-            origin = stream.read(_MAX_ZONE_BYTES + 1)
-    except FileNotFoundError:
-        return True
-    if len(origin) > _MAX_ZONE_BYTES:
-        return False
-    settings = configparser.ConfigParser(interpolation=None)
-    try:
-        settings.read_string(origin.decode("utf-8-sig"))
-        return settings.get("ZoneTransfer", "ZoneId", fallback="") in ("0", "1", "2")
-    except (configparser.Error, UnicodeError):
-        return False
+    return True
 
 
 def _valid_docx(path):
-    with zipfile.ZipFile(path) as package:
+    with fs.zip_open(path) as package:
         validate_package_limits(package)
         if any(name.rsplit("/", 1)[-1].lower() == "vbaproject.bin" for name in package.namelist()):
             return False
@@ -160,7 +137,7 @@ def _valid_docx(path):
 
 def try_convert_doc(src, dst):
     """Return True only after atomically publishing a verified .docx. Retain any previous output on failure."""
-    source, destination = Path(src).absolute(), Path(dst).absolute()
+    source, destination = Path(fs.plain(src)), Path(fs.plain(dst))
     if source.suffix.lower() != ".doc" or destination.suffix.lower() != ".docx":
         return False
     if os.name == 'nt':
@@ -172,16 +149,18 @@ def try_convert_doc(src, dst):
     if not converter:
         return False
     try:
-        if not _local_legacy_document(source):
+        if local_windows_path(source) is None or not _local_legacy_document(source):
             return False
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="di_conv_", dir=str(destination.parent)) as work:
-            staged = Path(work) / "converted.docx"
-            finished = run_child([converter, "-oice", "-nme", str(source), str(staged)],
-                                 cwd=work, scratch=work, timeout=60, word_converter=True)
+        with stage.workspace("wordconv") as work:
+            staged_source = stage.prepare_input(source, work, "wordconv", force=True)
+            if not _local_legacy_document(staged_source):
+                return False
+            staged = work / "out0.docx"
+            finished = run_child([converter, "-oice", "-nme", str(staged_source), str(staged)],
+                                 cwd=str(work), scratch=str(work), timeout=60, word_converter=True)
             if finished.returncode or not _valid_docx(staged):
                 return False
-            os.replace(staged, destination)
+            stage.publish(staged, destination)
         return True
     except (DIError, OSError, subprocess.TimeoutExpired, zipfile.BadZipFile, ParseError, KeyError, RuntimeError):
         return False

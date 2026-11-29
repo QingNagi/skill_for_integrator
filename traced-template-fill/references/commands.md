@@ -85,6 +85,8 @@ DI batch answer "返回的批量任务.json" B1=2 B2=2 --user-quote "审核人�
   已用 Word 2010 验证可打开与导出；WPS、LibreOffice、Word 2013 及以上版本尚未实机验证，只是批注、超链接、书签的结构按 Word 标准写法生成；在这些软件里首次使用请先 `draft --check` 或人工打开一份草稿确认批注链接能跳转。
 - 旧格式与导出：自动探测 MS Office（COM）→ WPS（KWps/KET COM）→ LibreOffice（soffice）；
   可用环境变量 `DI_OFFICE=word|wps|libreoffice` 指定。
+  转换默认在本机短路径中执行，成功后写回目标位置。`doctor` 列出暂存目录和各后端预算。`DI_SHORT_DIR` 可指定短且可写的本地暂存根目录。`DI_OFFICE_STAGE=auto` 可在短路径来件包含相对外部链接时保留原目录供转换器读取。受保护的来件请用 Office 打开确认后另存。
+  Windows 上预计成品或快照超过接收软件的路径预算时，`new/run/batch` 的 `path_warnings` 和审核报告会列明路径、长度与预算。需要换目录时由用户指定 `--out`。
 - 控制台乱码：设置环境变量 `DI_UTF8=1` 强制 UTF-8 输出。
 - 文本来源（CSV、TSV、TXT、Markdown）按 BOM、无 BOM 的 UTF-16/32、UTF-8、GB18030 的顺序识别编码，审核报告为每个文本来源列出识别结果。都识别不了时按 Latin-1 读取并在警告中列出；证据 CSV、待核清单和批量清单不做这种降级，直接报错。
 - 源码运行的 `run.cmd` 依次尝试 `DI_PYTHON`、PATH 上 WindowsApps 以外的 `python.exe`、`py -3`、WindowsApps 下的 `python.exe`，每个候选都实际运行并要求 Python 3.10 及以上；不会选中当前目录里的 `python.exe`。

@@ -32,6 +32,8 @@ scripts/dilib/environment.py
 scripts/dilib/evidence.py
 scripts/dilib/export_md.py
 scripts/dilib/finalize.py
+scripts/dilib/filetypes.py
+scripts/dilib/fs.py
 scripts/dilib/identity.py
 scripts/dilib/input_paths.py
 scripts/dilib/job.py
@@ -40,6 +42,7 @@ scripts/dilib/manual_ops.py
 scripts/dilib/merge.py
 scripts/dilib/metafile.py
 scripts/dilib/metafile_to_png.ps1
+scripts/dilib/names.py
 scripts/dilib/numbering.py
 scripts/dilib/office.py
 scripts/dilib/ooxml.py
@@ -58,6 +61,7 @@ scripts/dilib/safe_xml.py
 scripts/dilib/sanitize.py
 scripts/dilib/selfcheck.py
 scripts/dilib/source_queries.py
+scripts/dilib/stage.py
 scripts/dilib/suggestions.py
 scripts/dilib/tablemap.py
 scripts/dilib/target.py

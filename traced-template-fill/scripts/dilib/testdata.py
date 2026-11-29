@@ -24,6 +24,7 @@ from pathlib import Path
 from .engineering import extract_symbol, norm_sym, token_variants, unit_key
 from .common import DIError, norm_text, numeric_text
 from .read_other import col_index, col_letter, measurement_value
+from . import fs
 
 DEFAULT_RULES = {
     "header_row": None, "label_col": None,
@@ -32,7 +33,7 @@ DEFAULT_RULES = {
     "pass_text": "合格", "fail_text": "不合格",
     "decimals": 2, "min_sig": 3, "precision": "source", "symbol_formats": {},
 }
-with (Path(__file__).resolve().parents[2] / "config" / "rules" / "test-data.json").open(encoding="utf-8") as stream:
+with fs.open(fs.resolve(Path(__file__)).parents[2] / "config" / "rules" / "test-data.json", encoding="utf-8") as stream:
     DEFAULT_RULES.update(json.load(stream))
 
 
@@ -40,7 +41,7 @@ def load_rules(path):
     if not path:
         return {}
     try:
-        with open(path, encoding="utf-8-sig") as stream:
+        with fs.open(path, encoding="utf-8-sig") as stream:
             rules = json.load(stream)
     except (ValueError, OSError) as exc:
         raise DIError("无法读取测试规则 %s：%s" % (path, exc)) from exc

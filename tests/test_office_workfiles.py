@@ -7,7 +7,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "traced-template-fill" / "scripts"))
-from dilib import office
+from dilib import fs, office
+
+
+def _source(folder, name="source.doc"):
+    path = Path(folder) / name
+    path.write_bytes(b"synthetic Office fixture")
+    return str(path)
 
 
 class WordWorkfileTests(unittest.TestCase):
@@ -26,17 +32,22 @@ class WordWorkfileTests(unittest.TestCase):
         import io
         with tempfile.TemporaryDirectory() as root:
             src, dst = Path(root) / "note.docx", Path(root) / "out.pdf"
+            _source(root, src.name)
+            works = []
             def convert(command, **kwargs):
                 stage = Path(command[command.index("--outdir") + 1])
-                (stage / "note.pdf").write_bytes(b"fresh")
+                works.append(stage.parent)
+                (stage / (Path(command[-1]).stem + ".pdf")).write_bytes(b"fresh")
                 return office.subprocess.CompletedProcess(command, 0)
             error = io.StringIO()
             with patch.object(office.subprocess, "run", side_effect=convert), \
-                    patch.object(office.shutil, "rmtree", side_effect=OSError("profile busy")), \
+                    patch.object(fs, "rmtree", side_effect=OSError("profile busy")), \
                     contextlib.redirect_stderr(error):
                 self.assertIsNone(office._lo_convert("soffice", src, "pdf", dst))
             self.assertEqual(dst.read_bytes(), b"fresh")
-            self.assertIn("di_lo_", error.getvalue())
+            self.assertIn("di_stage_", error.getvalue())
+            for work in works:
+                fs.rmtree(work)
 
     def test_office_child_keeps_desktop_and_locale_but_omits_unrelated_settings(self):
         from dilib import environment
@@ -90,11 +101,13 @@ class WordWorkfileTests(unittest.TestCase):
             self.assertEqual(list((Path(cache) / 'Content.Word').iterdir()), [])
 
     def test_denied_cache_stops_word_before_com_open(self):
-        with patch.object(office, "_user_internet_cache", return_value="unused"), \
-             patch.object(office.os, "mkdir", side_effect=PermissionError("denied")), \
-             patch.object(office, "_engines", return_value=[("com", "Word.Application")]), \
-             patch.object(office, "_run_ps", side_effect=AssertionError("must not launch COM")):
-            result = office.convert_many([("example.doc", "result.docx", "docx")])
+        with tempfile.TemporaryDirectory() as tmp:
+            src = _source(tmp)
+            with patch.object(office, "_user_internet_cache", return_value="unused"), \
+                 patch.object(office.os, "mkdir", side_effect=PermissionError("denied")), \
+                 patch.object(office, "_engines", return_value=[("com", "Word.Application")]), \
+                 patch.object(office, "_run_ps", side_effect=AssertionError("must not launch COM")):
+                result = office.convert_many([(src, "result.docx", "docx")])
         self.assertIn("Content.Word", result["result.docx"])
         self.assertIn("另存", result["result.docx"])
 
@@ -113,30 +126,37 @@ class WordWorkfileTests(unittest.TestCase):
             cache = root / "normal user cache"
             invalid = root / "ordinary file"
             invalid.write_bytes(b"not a directory")
+            source = _source(root)
             outputs = [root / "output" / (name + ".docx") for name in ("first", "second")]
             work_paths = []
 
             def run_child(command, **kwargs):
                 work = Path(kwargs["env"]["TEMP"])
                 work_paths.append(work)
-                self.assertEqual(work.parent, outputs[0].parent)
+                self.assertEqual(work.parent, root)
                 self.assertTrue(work.is_dir())
                 self.assertEqual(kwargs["env"]["TMP"], str(work))
                 self.assertEqual(os.environ["TMP"], str(invalid))
-                self.assertEqual(Path(command[command.index("-File") + 1]), office._PS_SCRIPT)
+                self.assertEqual(Path(command[command.index("-File") + 1]).parent, work)
                 self.assertEqual(Path(command[-4]).parent, work)
-                self.assertEqual(len(Path(command[-4]).read_text(encoding="utf-8-sig").splitlines()), 2)
-                for output in outputs:
-                    output.write_bytes(b"example")
-                Path(command[-3]).write_text("".join("OK\t%s\n" % output for output in outputs), encoding="utf-8")
+                jobs = Path(command[-4]).read_text(encoding="utf-8-sig").splitlines()
+                self.assertEqual(len(jobs), 2)
+                staged = []
+                for job in jobs:
+                    original, output, _ = job.split("\t")
+                    self.assertEqual(Path(original).read_bytes(), Path(source).read_bytes())
+                    self.assertEqual(Path(output).parent, work)
+                    Path(output).write_bytes(b"example")
+                    staged.append(output)
+                Path(command[-3]).write_text("".join("OK\t%s\n" % output for output in staged), encoding="utf-8")
                 return office.subprocess.CompletedProcess(command, 0)
 
-            with patch.dict(os.environ, TMP=str(invalid), TEMP=str(invalid)), \
+            with patch.dict(os.environ, TMP=str(invalid), TEMP=str(invalid), DI_SHORT_DIR=tmp, DI_OFFICE_STAGE="always"), \
                     patch.object(office, "_engines", return_value=[("com", "Word.Application")]), \
                     patch.object(office, "_user_internet_cache", return_value=str(cache)), \
                     patch.object(office, "detect", return_value={"powershell":"powershell.exe"}), \
                     patch.object(office.subprocess, "run", side_effect=run_child):
-                result = office.convert_many([("source.doc", str(output), "docx") for output in outputs])
+                result = office.convert_many([(source, str(output), "docx") for output in outputs])
                 self.assertEqual(result, {str(output): None for output in outputs})
                 self.assertEqual(os.environ["TEMP"], str(invalid))
             self.assertEqual(len(work_paths), 1)
@@ -146,27 +166,29 @@ class WordWorkfileTests(unittest.TestCase):
         from dilib import word_converter
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            source = _source(root, "local.doc")
             dst, pdf = str(root / "legacy.docx"), str(root / "export.pdf")
             msg = "Content.Word cache unavailable"
             with patch.object(office, "_engines", return_value=[("com", "Word.Application")]), \
                     patch.object(office, "word_workfile_error", return_value=msg) as checked, \
                     patch.object(word_converter, "try_convert_doc", return_value=True) as fallback, \
                     patch.object(office, "_com_batch", side_effect=AssertionError("No COM activation")):
-                result = office.convert_many([("local.doc", dst, "docx"), ("local.doc", pdf, "pdf")])
+                result = office.convert_many([(source, dst, "docx"), (source, pdf, "pdf")])
             self.assertEqual(result, {dst: None, pdf: msg})
             checked.assert_called_once_with()
-            fallback.assert_called_once_with("local.doc", dst)
+            fallback.assert_called_once_with(source, dst)
 
     def test_word_open_rejection_never_uses_workfile_recovery(self):
         from dilib import word_converter
         with tempfile.TemporaryDirectory() as tmp:
+            source = _source(tmp)
             dst = str(Path(tmp) / "out.docx")
             denied = "Word refused to open the document"
             with patch.object(office, "_engines", return_value=[("com", "Word.Application")]), \
                     patch.object(office, "word_workfile_error", return_value=None), \
                     patch.object(office, "_com_batch", return_value={"*": denied}), \
                     patch.object(word_converter, "try_convert_doc") as fallback:
-                self.assertEqual(office.convert_many([("source.doc", dst, "docx")]), {dst: denied})
+                self.assertEqual(office.convert_many([(source, dst, "docx")]), {dst: denied})
             fallback.assert_not_called()
 
     def test_concurrent_libreoffice_conversions_have_separate_profiles_and_outputs(self):
@@ -184,13 +206,13 @@ class WordWorkfileTests(unittest.TestCase):
             def convert_process(cmd, **kw):
                 work = Path(kw["cwd"])
                 works.append(work)
-                self.assertEqual(work.parent, out)
-                self.assertIn("-env:UserInstallation=" + (work / "profile").as_uri(), cmd)
+                self.assertEqual(work.parent, root)
+                self.assertIn("-env:UserInstallation=" + (work / "p").as_uri(), cmd)
                 self.assertEqual({kw["env"][k] for k in ("TMPDIR", "TEMP", "TMP")}, {str(work)})
                 stage = Path(cmd[cmd.index("--outdir") + 1])
                 self.assertEqual(stage.parent, work)
                 barrier.wait(timeout=5)
-                (stage / "same.pdf").write_bytes(Path(cmd[-1]).read_bytes())
+                (stage / (Path(cmd[-1]).stem + ".pdf")).write_bytes(Path(cmd[-1]).read_bytes())
                 return office.subprocess.CompletedProcess(cmd, 0)
 
             invalid = root / "not-a-temp-dir"
@@ -198,7 +220,7 @@ class WordWorkfileTests(unittest.TestCase):
             for src in inputs:
                 src.parent.mkdir()
                 src.write_bytes(src.parent.name.encode())
-            with patch.dict(os.environ, TEMP=str(invalid), TMP=str(invalid), TMPDIR=str(invalid)), \
+            with patch.dict(os.environ, TEMP=str(invalid), TMP=str(invalid), TMPDIR=str(invalid), DI_SHORT_DIR=tmp), \
                     patch.object(office, "_engines", return_value=[("lo", "test-soffice")]), \
                     patch.object(office.subprocess, "run", side_effect=convert_process), ThreadPoolExecutor(2) as pool:
                 jobs = [pool.submit(office.convert_many, [(str(src), str(dst), "pdf")])
@@ -212,51 +234,54 @@ class WordWorkfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             target = root / "same.pdf"
+            source = _source(root, "same.doc")
             target.write_bytes(b"existing")
             for code, write in ((0, None), (0, b""), (7, b"incomplete")):
                 def run(cmd, **kw):
                     if write is not None:
-                        (Path(cmd[cmd.index("--outdir") + 1]) / "same.pdf").write_bytes(write)
+                        (Path(cmd[cmd.index("--outdir") + 1]) / (Path(cmd[-1]).stem + ".pdf")).write_bytes(write)
                     return office.subprocess.CompletedProcess(cmd, code)
                 with self.subTest(code=code, output=write), patch.object(office.subprocess, "run", side_effect=run):
-                    self.assertTrue(office._lo_convert("soffice", root / "same.doc", "pdf", target))
+                    self.assertTrue(office._lo_convert("soffice", source, "pdf", target))
                     self.assertEqual(target.read_bytes(), b"existing")
-                    self.assertEqual(list(root.iterdir()), [target])
+                    self.assertEqual(set(root.iterdir()), {target, Path(source)})
 
     def test_com_timeout_advances_to_lo_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             target = root / "final.pdf"
+            source = _source(root)
             calls = []
             def run(cmd, **kw):
                 calls.append(cmd[0])
                 self.assertGreater(kw["timeout"], 0)
                 if cmd[0] == "test-powershell":
                     raise office.subprocess.TimeoutExpired(cmd, kw["timeout"])
-                (Path(cmd[cmd.index("--outdir") + 1]) / "source.pdf").write_bytes(b"valid replacement")
+                (Path(cmd[cmd.index("--outdir") + 1]) / (Path(cmd[-1]).stem + ".pdf")).write_bytes(b"valid replacement")
                 return office.subprocess.CompletedProcess(cmd, 0)
             with patch.object(office, "word_workfile_error", return_value=None), \
                     patch.object(office, "detect", return_value={"powershell": "test-powershell"}), \
                     patch.object(office, "_engines", return_value=[("com", "Word.Application"), ("lo", "soffice")]), \
                     patch.object(office.subprocess, "run", side_effect=run):
-                result = office.convert_many([("source.doc", str(target), "pdf")])
+                result = office.convert_many([(source, str(target), "pdf")])
             self.assertEqual(calls, ["test-powershell", "soffice"])
             self.assertIsNone(result[str(target)])
             self.assertEqual(target.read_bytes(), b"valid replacement")
-            self.assertEqual(list(root.iterdir()), [target])
+            self.assertEqual(set(root.iterdir()), {target, Path(source)})
 
     def test_metafile_lo_writes_requested_filename_and_lists_only_successes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             good, bad = str(root / "renamed.png"), str(root / "old.png")
+            source = _source(root, "first.emf")
             Path(bad).write_bytes(b"previous")
             def run(cmd, **kw):
-                if Path(cmd[-1]).name == "first.emf":
-                    (Path(cmd[cmd.index("--outdir") + 1]) / "first.png").write_bytes(b"new")
+                if Path(cmd[-1]).suffix == ".emf":
+                    (Path(cmd[cmd.index("--outdir") + 1]) / (Path(cmd[-1]).stem + ".png")).write_bytes(b"new")
                 return office.subprocess.CompletedProcess(cmd, 0)
             with patch.object(office, "detect", return_value={"powershell": None, "soffice": "soffice"}), \
                     patch.object(office.subprocess, "run", side_effect=run):
-                result = office.metafile_to_png([("first.emf", good), ("missing.wmf", bad)])
+                result = office.metafile_to_png([(source, good), (root / "missing.wmf", bad)])
             self.assertEqual(result, [good])
             self.assertEqual(Path(good).read_bytes(), b"new")
             self.assertEqual(Path(bad).read_bytes(), b"previous")
@@ -264,37 +289,40 @@ class WordWorkfileTests(unittest.TestCase):
     def test_word_2010_uses_verified_converter_before_com(self):
         from dilib import word_converter
         with tempfile.TemporaryDirectory() as tmp:
+            source = _source(tmp, "legacy.doc")
             dst = str(Path(tmp) / 'out.docx')
             with patch.object(office, '_engines', return_value=[('com', 'Word.Application')]), \
                     patch.object(office, 'word_workfile_error', return_value=None), \
                     patch.object(word_converter, 'eligible_word_2010_doc', return_value=True), \
                     patch.object(word_converter, 'try_convert_doc', return_value=True) as helper, \
                     patch.object(office, '_com_batch', return_value={}) as com:
-                self.assertEqual(office.convert_many([('legacy.doc', dst, 'docx')]), {dst: None})
-                helper.assert_called_once_with('legacy.doc', dst)
+                self.assertEqual(office.convert_many([(source, dst, 'docx')]), {dst: None})
+                helper.assert_called_once_with(source, dst)
                 com.assert_not_called()
 
     def test_unsuccessful_preferred_converter_defers_to_word(self):
         from dilib import word_converter
         with tempfile.TemporaryDirectory() as tmp:
+            source = _source(tmp, "legacy.doc")
             dst = str(Path(tmp) / 'out.docx')
             with patch.object(office, '_engines', return_value=[('com', 'Word.Application')]), \
                     patch.object(office, 'word_workfile_error', return_value=None), \
                     patch.object(word_converter, 'eligible_word_2010_doc', return_value=True), \
                     patch.object(word_converter, 'try_convert_doc', return_value=False) as helper, \
                     patch.object(office, '_com_batch', return_value={'*':'Word refused'}) as com:
-                self.assertEqual(office.convert_many([('legacy.doc', dst, 'docx')]), {dst: 'Word refused'})
+                self.assertEqual(office.convert_many([(source, dst, 'docx')]), {dst: 'Word refused'})
                 helper.assert_called_once()
                 com.assert_called_once()
 
     def test_previous_backend_denial_prevents_wordconv_recovery(self):
         from dilib import word_converter
         with tempfile.TemporaryDirectory() as tmp:
+            source = _source(tmp)
             dst = str(Path(tmp, "out.docx"))
             with patch.object(office, "_engines", return_value=[("com", "KWps.Application"), ("com", "Word.Application")]), \
                     patch.object(office, "_com_batch", return_value={"*":"WPS 拒绝打开"}), \
                     patch.object(office, "word_workfile_error", return_value="Content.Word 不可写"), \
                     patch.object(word_converter, "try_convert_doc") as alternative:
-                result = office.convert_many([("source.doc", dst, "docx")])
+                result = office.convert_many([(source, dst, "docx")])
             self.assertEqual(result[dst], "WPS 拒绝打开")
             alternative.assert_not_called()

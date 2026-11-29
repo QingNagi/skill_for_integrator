@@ -10,6 +10,7 @@ from statistics import median
 
 from .pdf_ocr import recognize_image, recognize_region, review_groups, save_png, scan_policy
 from .read_other import _pdf_common_post, _span_runs, cjk_space
+from . import fs
 
 
 def _bbox(obj):
@@ -59,7 +60,7 @@ def read_page_words(path, page_number):
     import pdfplumber
     if page_number < 1:
         raise ValueError('页码从 1 开始')
-    with open(path, 'rb') as stream, pdfplumber.open(stream, pages=[page_number]) as doc:
+    with fs.open(path, 'rb') as stream, pdfplumber.open(stream, pages=[page_number]) as doc:
         if not doc.pages:
             raise ValueError('PDF 没有第 %d 页' % page_number)
         page = doc.pages[0]
@@ -214,7 +215,7 @@ class _Renderer:
     def crop(self, pno, box, visible, dpi):
         import pypdfium2
         if self.doc is None:
-            stream = self.stack.enter_context(open(self.path, 'rb'))
+            stream = self.stack.enter_context(fs.open(self.path, 'rb'))
             self.doc = pypdfium2.PdfDocument(stream)
             self.stack.callback(self.doc.close)
         if self.pno != pno:
@@ -339,7 +340,7 @@ def _raster_items(page, pno, options, renderer, media_dir, first_id, errors, poo
             handed_off = False
             try:
                 if media_dir:
-                    os.makedirs(media_dir, exist_ok=True)
+                    fs.makedirs(media_dir, exist_ok=True)
                     signature = hashlib.sha256(image.tobytes()).hexdigest()[:16]
                     dest = os.path.join(media_dir, '%s-%dx%d-%s.png' % (iid, image.width, image.height, signature))
                     save_png(image, dest)
@@ -447,7 +448,7 @@ def read_layout(path, media_dir, options):
     with ExitStack() as stack:
         if pool is not None:
             stack.push(lambda kind, value, trace: pool.close(failed=kind is not None))
-        stream = stack.enter_context(open(path, 'rb'))
+        stream = stack.enter_context(fs.open(path, 'rb'))
         doc = stack.enter_context(pdfplumber.open(stream))
         renderer = _Renderer(path, stack)
         title = str((doc.metadata or {}).get('Title') or '')

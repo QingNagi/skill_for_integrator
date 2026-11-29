@@ -3,13 +3,13 @@ import datetime
 import json
 import os
 import re
-import tempfile
 import unicodedata
 from pathlib import Path
 
 from .common import DIError, ReviewBlocked, read_json, write_json
 from .evidence import digest
 from .preferences import locked_preferences, project_dir
+from . import fs
 
 GENESIS = "0" * 64
 SOURCES = {"agent_relay": "Agent 转述", "confirm_cli": "终端交互", "word_reply": "Word 署名回复"}
@@ -370,7 +370,7 @@ def _chain(data):
 
 
 def _append_bytes(path, data):
-    with path.open("ab") as stream:
+    with fs.open(path, "ab") as stream:
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
@@ -386,11 +386,11 @@ def _load(path, optional=False):
     checkpoint = path.with_suffix(".head.json")
     try:
         state = read_json(checkpoint)
-        if state is None and checkpoint.exists():
+        if state is None and fs.exists(checkpoint):
             raise ReviewBlocked(BROKEN)
-        if not path.exists() and not optional and state is None:
+        if not fs.exists(path) and not optional and state is None:
             raise ReviewBlocked(BROKEN)
-        data = path.read_bytes() if path.exists() else b""
+        data = fs.read_bytes(path) if fs.exists(path) else b""
         pending = state.get("pending") if state is not None else None
         prefix = data[:state["offset"]] if pending is not None else data
         events, head = _chain(prefix)
@@ -414,7 +414,7 @@ def _load(path, optional=False):
 
 
 def ledger(path, optional=False):
-    if not path.parent.is_dir():
+    if not fs.is_dir(path.parent):
         raise ReviewBlocked(BROKEN)
     with locked_preferences(path.parent, "decisions.lock"):
         events, head, _ = _load(path, optional)
@@ -434,20 +434,20 @@ def record_decision(job, action, quote, *, source="agent_relay", **details):
         _append_bytes(path, _event_line(event, data))
         write_json(checkpoint, {"hash": event["hash"]})
         report = Path(job.p("审核报告.md"))
-        if report.exists():
-            lines = report.read_text("utf-8").split("\n")
+        if fs.exists(report):
+            lines = fs.read_text(report, "utf-8").split("\n")
             for i, line in enumerate(lines):
                 if line.startswith(HEAD_LABEL):
                     lines[i] = HEAD_LABEL + event["hash"]
                     break
             else:
                 lines.insert(2, HEAD_LABEL + event["hash"])
-            with tempfile.NamedTemporaryFile(mode="w", dir=report.parent, encoding="utf-8", delete=False) as tmp:
+            with fs.named_temporary_file(mode="w", dir=report.parent, encoding="utf-8", delete=False) as tmp:
                 tmp.write("\n".join(lines))
             try:
-                os.replace(tmp.name, report)
+                fs.replace(tmp.name, report)
             finally:
-                Path(tmp.name).unlink(missing_ok=True)
+                fs.unlink(Path(tmp.name), missing_ok=True)
 
 
 def _receipt(events, key, answer):
@@ -494,7 +494,7 @@ def verify_receipts(job, draft, input_fp, require_signed=False):
         if not shared.get("origin_job") or not shared.get("answer"):
             raise ReviewBlocked("复用的决定记录缺失，请在本任务重新确认。")
         origin = Path(shared["origin_job"]) / "decisions.jsonl"
-        if not origin.is_file():
+        if not fs.is_file(origin):
             raise ReviewBlocked("复用决定的原任务记录缺失或已移动。请恢复原任务路径，或在本任务重新确认并生成草稿。")
         required.append((origin, shared.get("question", scope["question"]), scope["question"], shared["answer"]))
     exception = job.data.get("draft_exceptions", {}).get(draft)

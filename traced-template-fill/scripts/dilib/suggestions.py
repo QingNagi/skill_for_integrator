@@ -11,6 +11,7 @@ import re
 
 from .common import DIError, decode_text
 from .decisions import source_confirmation, needs_reviewer_reply, protected_question
+from . import fs
 
 SAMPLE_BY_ID = r"按样品(?:编号|号)|样品(?:编号|号)(?:一一)?对应|忽略模板(?:中|里)?没有的样品|而非列(?:的)?顺序|不按列(?:的)?顺序"
 SEGMENTS = (r"段序|分段|段的?归属", r"留空|不填|省略|跳过")
@@ -47,11 +48,11 @@ def manifest_file(job, sents):
     roots += [os.path.dirname(src["path"]) for src in job.data.get("sources", [])]
     path = next((os.path.abspath(name if os.path.isabs(name) else os.path.join(root, name))
                  for name in names for root in roots
-                 if os.path.isfile(name if os.path.isabs(name) else os.path.join(root, name))), None)
+                 if fs.is_file(name if os.path.isabs(name) else os.path.join(root, name))), None)
     labels = None
     if path and path.lower().endswith(".csv"):
         try:
-            with open(path, "rb") as stream:
+            with fs.open(path, "rb") as stream:
                 text = decode_text(stream.read(), strict=True).text
             labels = {(row.get("标签") or "").strip().casefold()
                       for row in csv.DictReader(io.StringIO(text, newline=""))}

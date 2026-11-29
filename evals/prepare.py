@@ -1,0 +1,118 @@
+"""Stage the source skill, synthetic fixtures, and private Harbor verifier."""
+import argparse
+import csv
+import hashlib
+import inspect
+import json
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+from openpyxl import load_workbook
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT / "qa"))
+from accuracy_suite import PARAMETERS, TASK, W, compare_cells, generate, rotated
+
+
+def storage_path(path):
+    path = path.absolute()
+    if os.name != "nt" or str(path).startswith("\\\\?\\"):
+        return path
+    name = str(path)
+    return Path("\\\\?\\UNC\\" + name[2:] if name.startswith("\\\\") else "\\\\?\\" + name)
+
+
+def omit_measurements(book_path, symbol):
+    book = load_workbook(book_path)
+    sheet = book.active
+    rows = [row[0].row for row in sheet.iter_rows(min_row=2) if row[0].value == f"{symbol}_Vnorm"]
+    if len(rows) != 1:
+        raise ValueError(f"Missing fixture row for {symbol}")
+    # RIN's second measurement is on the following, unlabeled row.
+    sheet.delete_rows(rows[0], 2 if symbol == "RIN" else 1)
+    book.save(book_path)
+    book.close()
+
+
+def stage_case(case, sealed, expected, acquisition, fixtures, skill_name):
+    if case.get("expected_skill", skill_name) is None:
+        return
+    sample = case.pop("sample")
+    case_id = case["id"]
+    omitted = case.pop("omit", None)
+    depth = case.pop("depth", 0)
+    folder = fixtures / case_id
+    incoming = folder
+    for number in range(depth):
+        incoming /= f"{number:02d} " + "交付层𠀀 数据" * 6
+    incoming.mkdir(parents=True)
+    source = sealed / f"示例{sample}"
+    for name in ("模板.docx", "详细规范.docx"):
+        shutil.copyfile(source / name, incoming / name)
+    book, = source.glob("*.xlsx")
+    long_name = "测量记录" * 20 + "采录甲.xlsx"  # 254 UTF-8 bytes
+    book_path = incoming / (long_name if depth else book.name)
+    shutil.copyfile(book, book_path)
+    cells = expected[source.name]
+    if omitted:
+        omit_measurements(book_path, omitted)
+        parameters = rotated(PARAMETERS, sample - 1)
+        cells = [[""] * len(row) if parameter[1] == omitted else row for row, parameter in zip(cells, parameters)]
+    with (incoming / "本批采集说明.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(acquisition[0])
+        writer.writerows(row for row in acquisition[1:] if row[0] == f"DEMO{4099 + sample}" and row[5] != omitted)
+    case["files"] = [f"evals/files/{case_id}"]
+    case["expected_skill"] = skill_name
+    case["cell_answers"] = cells
+    case["prompt"] += (
+        f" 来件在 /workspace/input/{case_id}/，其中有已有模板、详细规范、测量表与本批采集说明。"
+        f"归属和单位按本批采集说明确认。{TASK}保持原件完整。"
+        "请把 Word 草稿和伴随文件放在 /workspace/output/ 下，给出实际草稿路径。只要草稿。"
+    )
+
+
+def prepare(destination):
+    dataset = json.loads((HERE / "evals.json").read_text(encoding="utf-8"))
+    if destination.name != dataset["skill_name"]:
+        raise ValueError(f"Stage under a directory named {dataset['skill_name']}")
+    destination = storage_path(destination)
+    shutil.copytree(ROOT / dataset["skill_name"], destination, ignore=shutil.ignore_patterns(
+        "__pycache__", "runtime", "offline-runtime", "py", "wheels", "_unpacked", "ocr", "evals",
+    ))
+    evals = destination / "evals"
+    evals.mkdir()
+    with tempfile.TemporaryDirectory() as tmp:
+        sealed = Path(tmp) / "accuracy"
+        generate(sealed)
+        key = (sealed / "expected.json").read_bytes()
+        if hashlib.sha256(key).hexdigest() != (sealed / "expected.sha256").read_text(encoding="ascii").strip():
+            raise ValueError("Accuracy fixture answer seal does not match")
+        with (sealed / "本批采集说明.csv").open(encoding="utf-8-sig", newline="") as stream:
+            acquisition = list(csv.reader(stream))
+        expected = json.loads(key)
+        for case in dataset["evals"]:
+            stage_case(case, sealed, expected, acquisition, evals / "files", dataset["skill_name"])
+    (evals / "evals.json").write_text(json.dumps(dataset, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    shutil.copyfile(HERE / "config.yml", evals / "config.yml")
+    # Harbor copies one standalone grader into /tests, so include the exact shared
+    # QA comparison function there. The key only travels in verifier entry.json.
+    grader = (HERE / "grader.py").read_text(encoding="utf-8")
+    (evals / "grader.py").write_text(
+        f"{grader}\n\nW = {W!r}\n\n{inspect.getsource(compare_cells)}"
+        "\n\nif __name__ == '__main__':\n    main(compare_cells)\n",
+        encoding="utf-8",
+    )
+    return dataset
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    cases = prepare(args.destination)["evals"]
+    print(f"Staged {len(cases)} synthetic cases at {args.destination}")

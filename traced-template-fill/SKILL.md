@@ -5,7 +5,7 @@ compatibility: "Claude Code、Codex 及可执行本地命令的 Agent。源码�
 allowed-tools: ""
 metadata:
   author: QingNagi
-  version: "1.4.2"
+  version: "1.4.3"
   tags: "word, docx, template-filling, source-tracing, verification-records, ocr"
 ---
 
@@ -45,6 +45,8 @@ metadata:
 **用户本人启动出稿**。用户要求交接、独立出稿或硬性限制出稿后调用次数时，首次命令用 `DI batch run 清单.json --handoff --json --task "用户原话"`。按返回的问题收集回答，通过 `batch answer … --handoff --json` 续办。收到 `handoff_ready / handoff_to_user` 后，把 `launcher` 指向的“出稿”脚本路径交给用户，并结束对话。审核人在另一个交互窗口运行它，逐条确认屏幕上的决定。后续若有人提问，用新的一轮对话读取交付清单。
 
 出稿时已回查源数据、回读写入的 Word 内容并检查文档结构。首次出稿后按返回清单答复；只有用户要求的转换、修订或明确的自检问题才启动额外操作。JSON 的 `verification` 说明实际检查数、差异和跳过范围。出现明确的结构故障或用户要求专门检查时使用 `doctor --selfcheck`。
+
+有 `path_warnings` 时，在交付消息中提示旧版 Office 的打开限制和审核报告位置。用户指定较短的 `--out` 后才重新安排输出。[路径和暂存](references/commands.md)
 
 Python 宿主可用 `run_script` 调用同一入口。下例的 `entry` 是上面确定的启动器参数列表，其他参数来自本次任务。
 

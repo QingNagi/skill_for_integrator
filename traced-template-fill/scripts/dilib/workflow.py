@@ -215,6 +215,7 @@ def plan_result(job, plan):
               "next_action": "ask_user" if remaining else "draft",
               "pending": len(remaining), "questions": ask_form(shown[:4]), "all_questions": ask_form(shown, full=True),
               "details": job.p("questions.md")}
+    result["path_warnings"] = getattr(job, "data", {}).get("path_warnings", [])
     again = [ids[key] for key in plan.get("reconfirm") or [] if key in ids]
     if again:
         result.update(reconfirm=again, reason="来源核对的选择在回答之后发生变化，%s 需要重新确认" % "、".join(again))

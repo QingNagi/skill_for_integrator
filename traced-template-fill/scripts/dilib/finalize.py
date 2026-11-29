@@ -8,7 +8,6 @@ import difflib
 import io
 import os
 import re
-import shutil
 import zipfile
 from pathlib import Path
 
@@ -17,6 +16,7 @@ from .common import TOOL_AUTHOR, DIError, ReviewBlocked, ensure_dir, lock_file_o
 from .decisions import SOURCES, answer_binding, ledger, record_decision, require_quote, signed_preference, verify_receipts
 from .ooxml import NS, W_P, W_R, W_T, Package, validate_package_limits, w
 from .safe_xml import parse_xml
+from . import fs
 
 W14 = "http://schemas.microsoft.com/office/word/2010/wordml"
 W15 = "http://schemas.microsoft.com/office/word/2012/wordml"
@@ -291,7 +291,7 @@ def texts_by_id(path):
 
 
 def human_changes(pristine, final, limit=60):
-    if not pristine or not os.path.exists(pristine):
+    if not pristine or not fs.exists(pristine):
         return []
     a, b = texts_by_id(pristine), texts_by_id(final)
     da, db = dict(a), dict(b)
@@ -424,7 +424,7 @@ def recipient_check(path):
             warn.append('嵌入工作簿 %s 的隐藏工作表尚未检查' % name)
             continue
         try:
-            with zipfile.ZipFile(io.BytesIO(pkg.parts[name])) as workbook:
+            with fs.zip_open(io.BytesIO(pkg.parts[name])) as workbook:
                 validate_package_limits(workbook)
                 workbook_root = parse_xml(workbook.read('xl/workbook.xml'))
             for sheet in workbook_root.iter(sheet_tag):
@@ -487,7 +487,8 @@ def finalize(job, draft, out_formats=None, reviewer_comments="ask", strip_templa
     remove_comments(pkg, rm, infos)
     nrev = accept_revisions(pkg)
     out_dir = ensure_dir(job.p("终稿"))
-    final_docx = os.path.join(out_dir, "%s_终稿.docx" % job.stem)
+    from .names import final_name
+    final_docx = os.path.join(out_dir, final_name(job.stem, "docx"))
     chk_dir = ensure_dir(os.path.join(out_dir, '.待检查'))
     chk_path = os.path.join(chk_dir, os.path.basename(final_docx))
     pkg.normalize_cell_properties()
@@ -546,7 +547,7 @@ def finalize(job, draft, out_formats=None, reviewer_comments="ask", strip_templa
     legacy = os.path.join(out_dir, '终稿遗留项.md')
     if blockers:
         if not accept_unverified:
-            os.remove(chk_path)
+            fs.unlink(chk_path)
             cats = {}
             for b in blockers:
                 head, _, rest = b.partition('：')
@@ -559,22 +560,22 @@ def finalize(job, draft, out_formats=None, reviewer_comments="ask", strip_templa
                         rest = '%s %s' % (rest, pm.group(0))
                 cats.setdefault(head, []).append(rest)
             full = job.p('终稿拦截清单.md')
-            with open(full, 'w', encoding='utf-8') as f:
+            with fs.open(full, 'w', encoding='utf-8') as f:
                 f.write('# 终稿拦截清单（完整）' + NL)
                 for h, v in cats.items():
                     f.write(NL + '## %s（%d 项）' % (h, len(v)) + NL + NL.join('- ' + x for x in v) + NL)
             lines = ['%s（%d 项）：%s%s' % (h, len(v), '；'.join(short(x, 40) for x in v[:2]), '…' if len(v) > 2 else '') for h, v in cats.items()]
             raise ReviewBlocked('终稿未通过外发检查，没有生成正式稿（草稿已保留）。共 %d 类 %d 项：' % (len(cats), len(blockers)) + NL + '  - ' + (NL + '  - ').join(lines) + NL + '完整清单见 ' + full + NL + '处理后重新 final；确认可以带着这些问题发出，再加 --accept-unverified --user-quote "用户原话"（会登记到 终稿遗留项.md）。')
         accepted = blockers
-        with open(legacy, 'w', encoding='utf-8') as f:
+        with fs.open(legacy, 'w', encoding='utf-8') as f:
             f.write('# 终稿遗留项（带着这些问题定稿；仅内部查看，不要外发）' + NL + NL
                     + '用户原话：' + user_quote + NL + NL + NL.join('- ' + b for b in blockers)
                     + NL + NL + '## 其他提示' + NL + NL + NL.join('- ' + x for x in warns) + NL)
-    elif os.path.exists(legacy):
-        os.remove(legacy)
-    os.replace(chk_path, final_docx)
+    elif fs.exists(legacy):
+        fs.unlink(legacy)
+    fs.replace(chk_path, final_docx)
     try:
-        os.rmdir(chk_dir)
+        fs.rmdir(chk_dir)
     except OSError:
         pass
     produced = [final_docx]
@@ -583,7 +584,7 @@ def finalize(job, draft, out_formats=None, reviewer_comments="ask", strip_templa
     if not fmts and orig_ext not in ("docx",):
         fmts = [orig_ext] if orig_ext in ("doc", "wps", "rtf") else []
     errs = []
-    conv = [(final_docx, os.path.join(out_dir, "%s_终稿.%s" % (job.stem, f)), f) for f in fmts if f in ("doc", "pdf", "rtf")]
+    conv = [(final_docx, os.path.join(out_dir, final_name(job.stem, f)), f) for f in fmts if f in ("doc", "pdf", "rtf")]
     if conv:
         res = office.convert_many(conv)
         for s, d, f in conv:
@@ -593,15 +594,19 @@ def finalize(job, draft, out_formats=None, reviewer_comments="ask", strip_templa
                 produced.append(d)
     if "md" in fmts:
         from .export_md import docx_to_md
-        md_path = os.path.join(out_dir, "%s_终稿.md" % job.stem)
+        md_path = os.path.join(out_dir, final_name(job.stem, "md"))
         docx_to_md(final_docx, md_path)
         produced.append(md_path)
     pristine = job.p("草稿", ".原始", version_name)
     changes = human_changes(pristine, final_docx)
     report = Path(out_dir, "终稿审核报告.md")
     head = ledger(Path(job.p("decisions.jsonl")), optional=True)[1]
+    warnings_for_paths = getattr(job, "artifact_warnings", None)
+    path_warnings = warnings_for_paths(draft=draft, finals=produced) if warnings_for_paths else []
     lines = ["# 终稿审核报告", "", "审核草稿：" + version_name, "决定日志 SHA-256：" + head, "",
              "## 受保护决定", "", "署名来自 Word 批注或终端登录账户。Agent 转述中的姓名由提交者填写。", ""]
+    if path_warnings:
+        lines[2:2] = ["## 交付路径提示", ""] + ["- " + item["message"] for item in path_warnings] + [""]
     for row in audit:
         source = row["source"]
         lines.append("- %s → %s；%s（%s），%s，%s；输入指纹 %s" % (
@@ -610,7 +615,7 @@ def finalize(job, draft, out_formats=None, reviewer_comments="ask", strip_templa
         lines.append("本次无受保护决定。")
     if warns or accepted:
         lines.extend(["", "## 提示与遗留项", ""] + ["- " + line for line in warns + accepted])
-    report.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    fs.write_text(report, "\n".join(lines) + "\n", encoding="utf-8")
     return {"files": produced, "removed_comments": len(rm), "kept_template_comments": len(template - rm),
             "reviewer_comments": len(reviewer), "revisions": nrev, "changes": changes, "errors": errs,
-            "blockers": accepted, "warnings": warns, "report": str(report)}
+            "blockers": accepted, "warnings": warns, "report": str(report), "path_warnings": path_warnings}

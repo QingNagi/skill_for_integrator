@@ -5,12 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import sys
 import time
 from .engineering import bigrams, norm_text
 import uuid
+from . import fs
 
 TOOL_AUTHOR = "文档整合助手"      # 草稿批注作者名（定稿时据此删除）
 TOOL_INITIALS = "AI"
@@ -46,17 +46,17 @@ class ReviewBlocked(DIError):
 
 # ---------------------------------------------------------------- 文件
 def read_json(path, default=None):
-    if not os.path.exists(path):
+    if not fs.exists(path):
         return default
-    with open(path, "r", encoding="utf-8-sig") as f:
+    with fs.open(path, "r", encoding="utf-8-sig") as f:
         return json.load(f)
 
 
 def write_json(path, data, compact=False):
     directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
+    fs.makedirs(directory, exist_ok=True)
     tmp = os.path.join(directory, ".di-" + uuid.uuid4().hex + ".tmp")
-    stream = open(tmp, "x", encoding="utf-8")
+    stream = fs.open(tmp, "x", encoding="utf-8")
     try:
         with stream:
             if compact:
@@ -66,7 +66,7 @@ def write_json(path, data, compact=False):
         # Windows readers may briefly hold the old file without delete sharing.
         for delay in (0.025, 0.05, 0.1, 0.2, 0.4, 0.8, None):
             try:
-                os.replace(tmp, path)
+                fs.replace(tmp, path)
                 break
             except OSError as exc:
                 if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
@@ -74,7 +74,7 @@ def write_json(path, data, compact=False):
                 time.sleep(delay)
     except BaseException as original:
         try:
-            os.unlink(tmp)
+            fs.unlink(tmp)
         except OSError as cleanup_error:
             raise original from cleanup_error
         raise
@@ -196,30 +196,20 @@ def cache_hasher():
     return hashlib.new("sha1", usedforsecurity=False)
 
 
-def extended_path(path):
-    """Use Win32 Unicode file APIs for long filesystem paths."""
-    path = os.path.abspath(path)
-    if os.name == "nt" and not path.startswith("\\\\?\\"):
-        path = "\\\\?\\UNC\\" + path[2:] if path.startswith("\\\\") else "\\\\?\\" + path
-    return Path(path)
+extended_path = fs.storage
 
 
 def file_sha1(path, n=16):
     h = cache_hasher()
-    with extended_path(path).open("rb") as f:
+    with fs.open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()[:n]
 
 
 def ensure_dir(p):
-    os.makedirs(p, exist_ok=True)
+    fs.makedirs(p, exist_ok=True)
     return p
-
-
-def safe_name(s, maxlen=60):
-    s = re.sub(r'[\\/:*?"<>|\r\n\t]+', "_", s).strip(" .")
-    return s[:maxlen] or "unnamed"
 
 
 def contains_model_code(text, code):
@@ -236,7 +226,7 @@ def lock_file_of(path):
     cands = ["~$" + b[2:], "~$" + b[1:], "~$" + b] if len(b) > 2 else ["~$" + b]
     for c in cands:
         p = os.path.join(d, c)
-        if os.path.exists(p):
+        if fs.exists(p):
             return p
     return None
 

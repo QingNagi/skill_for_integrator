@@ -1,0 +1,57 @@
+"""Exercise the Tier 3 grading contract with synthetic Word drafts."""
+import shutil
+import tempfile
+import unittest
+from functools import partial
+from pathlib import Path
+
+from grader import score_artifacts
+from prepare import compare_cells, prepare, storage_path
+from docx import Document
+
+grade = partial(score_artifacts, compare=compare_cells)
+
+
+class Tier3GraderTests(unittest.TestCase):
+    def test_staged_cases_and_word_grading(self):
+        root = storage_path(Path(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, root)
+        skill = root / "traced-template-fill"
+        cases = prepare(skill)["evals"]
+        self.assertEqual(len(cases), 11)
+        self.assertEqual(len({case["id"] for case in cases}), 11)
+        self.assertTrue(all(case["files"] == [f"evals/files/{case['id']}"] for case in cases[:-1]))
+        self.assertEqual(sum(case["expected_skill"] is None for case in cases), 1)
+        fixtures = skill / "evals" / "files"
+        for case_id in ("deep-source-voltages", "deep-source-ranges"):
+            book, = (fixtures / case_id).rglob("*.xlsx")
+            self.assertEqual(len(book.name.encode("utf-8")), 254)
+            self.assertGreater(len(str(book.relative_to(fixtures)).encode("utf-16-le")) // 2, 259)
+        case = cases[0]
+        doc = Document(fixtures / case["id"] / "模板.docx")
+        for row, wants in zip(doc.tables[0].rows[2:], case["cell_answers"]):
+            for cell, want in zip(row.cells[5:], wants):
+                cell.text = want
+
+        output = root / "output"
+        output.mkdir()
+        self.assertEqual(grade(case, output)["overall"], 0)
+        draft = output / "成稿.docx"
+        doc.save(draft)
+        for directory in (".原始", "源文件快照"):
+            companion = output / directory / "成稿.docx"
+            companion.parent.mkdir()
+            shutil.copyfile(draft, companion)
+        self.assertEqual(grade(case, output)["overall"], 1)
+        doc.tables[0].rows[3].cells[5].text = "123"
+        doc.save(draft)
+        reward = grade(case, output)
+        self.assertLess(reward["overall"], 1)
+        self.assertLess(reward["custom_metrics"]["required_blank_cells"], 1)
+        self.assertEqual(grade(cases[-1], output)["overall"], 0)
+        shutil.rmtree(output)
+        self.assertEqual(grade(cases[-1], output)["overall"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

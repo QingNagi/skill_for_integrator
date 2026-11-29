@@ -6,11 +6,11 @@ import json
 import os
 import re
 import subprocess
-import tempfile
 from pathlib import Path
 
 from .engineering import MEASUREMENT_UNIT
 from .child_process import run_child, tesseract_path
+from . import fs
 
 # Tesseract confidence is on a 0–100 scale. This flags words for human review.
 WORD_REVIEW_THRESHOLD = 80
@@ -159,19 +159,19 @@ def save_png(image, path):
     """Publish a complete PNG even if two drafts use the same raster region."""
     staging = None
     try:
-        with tempfile.NamedTemporaryFile(dir=os.path.dirname(path), suffix=".tmp", delete=False) as stream:
+        with fs.named_temporary_file(dir=os.path.dirname(path), suffix=".tmp", delete=False) as stream:
             staging = stream.name
             image.save(stream, format="PNG")
-        os.replace(staging, path)
+        fs.replace(staging, path)
         staging = None
     finally:
         if staging:
-            os.unlink(staging)
+            fs.unlink(staging)
 
 
 def snapshot_evidence(job, sources):
     """Copy each recognized line's original, unmasked pixels into the draft's evidence snapshots."""
-    from .common import safe_name
+    from .names import fit_name
     lines = []
     destination = Path(job.p("草稿", "源文件快照", "OCR"))
     for alias, model in sources.items():
@@ -183,15 +183,15 @@ def snapshot_evidence(job, sources):
         if not regions:
             continue
         from PIL import Image
-        destination.mkdir(parents=True, exist_ok=True)
+        fs.mkdir(destination, parents=True, exist_ok=True)
         for iid, items in regions.items():
             source = model.m["images"][iid]["file"]
             try:
-                with Image.open(source) as original:
+                with Image.open(fs.storage(source)) as original:
                     for block, pixels in items:
                         with original.crop(pixels) as crop:
                             digest = hashlib.sha256(crop.tobytes()).hexdigest()[:16]
-                            filename = "%s-%s-%s.png" % (safe_name(alias), safe_name(block["id"]), digest)
+                            filename = fit_name(alias + "-" + block["id"], "-" + digest + ".png")
                             path = destination / filename
                             save_png(crop, path)
                         label = "%s:%s 第 %d 页" % (alias, block["id"], block["page"])
@@ -209,16 +209,18 @@ def _temp_error(proc):
 
 def _recognize_with_scratch(command, args, options):
     # Leptonica for Windows opens an intermediate file even when reading stdin.
+    from .names import units
     default = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "traced-template-fill"
     roots = (options.get("ocr_cache_dir"), os.environ.get("DI_CACHE_DIR"), os.environ.get("DI_RUNTIME_DIR"), default)
     for root in dict.fromkeys(Path(p) for p in roots if p):
         try:
-            root.mkdir(parents=True, exist_ok=True)
-            scratch = tempfile.TemporaryDirectory(prefix="di_ocr_", dir=root)
+            fs.mkdir(root, parents=True, exist_ok=True)
+            if os.name == "nt" and units(str(fs.resolve(root))) > 180:
+                continue
+            with fs.temporary_directory(prefix="di_ocr_", dir=root) as folder:
+                result = run_child(command, scratch=folder, **args)
         except OSError:
             continue
-        with scratch as folder:
-            result = run_child(command, scratch=folder, **args)
         if not _temp_error(result):
             return result
     raise ValueError("Tesseract 无法在本机创建临时文件。请将 DI_CACHE_DIR 指向当前用户可写的短路径。")

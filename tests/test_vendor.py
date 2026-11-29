@@ -143,7 +143,7 @@ class VendorIntegrityTests(unittest.TestCase):
 
             with patch.object(bs.os, "rename", side_effect=initially_busy):
                 dest = Path(bs._unpack(path, spec, cache))
-            self.assertEqual(calls, [dest, dest])
+            self.assertEqual(calls, [bs.fs.storage(dest), bs.fs.storage(dest)])
             self.assertTrue((dest / "pdfplumber/__init__.py").is_file())
 
     def test_untrusted_wheel_and_modified_extracted_code_are_rejected(self):

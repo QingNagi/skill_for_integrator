@@ -6,19 +6,16 @@ import argparse
 import contextlib
 import csv
 import datetime
-import glob
 import json
 import os
 import shlex
-import shutil
 import sys
-import tempfile
 
 from . import office
 from . import evidence
 from . import preferences
 from .cleanup import cmd_clean
-from .common import DIError, TOOL_AUTHOR, ensure_dir, extended_path, out, read_json, setup_console, short, write_json
+from .common import DIError, TOOL_AUTHOR, ensure_dir, out, read_json, setup_console, short, write_json
 from .content import outline, parse_ref
 from .source_queries import cmd_figure, cmd_outline, cmd_search, cmd_show
 from .decisions import (VALUE_QUESTIONS, answer_binding, protected_question, record_decision, require_quote,
@@ -26,20 +23,22 @@ from .decisions import (VALUE_QUESTIONS, answer_binding, protected_question, rec
 from .draft_review import check_with_office, pending, run_selfcheck, write_report
 from .input_paths import cmd_find, expand_pattern, join_paths, split_paths
 from .job import Job
+from .names import fit_name
 from .handoff import draft_lock
 from .workflow import (ask_form, delivery_message, plan_result, planned_text, review_excerpts, review_items,
                        review_references, review_summary, timed)
 from .manual_ops import record_ops, validate_ops
 from .textargs import resolve_text_args
+from . import fs
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PY = "python \"%s\"" % os.path.join(SKILL_DIR, "scripts", "di.py")
 _portable_python = os.path.join(SKILL_DIR, "runtime", "python", "python.exe")
-if os.name == "nt" and os.path.isfile(_portable_python):
+if os.name == "nt" and fs.is_file(_portable_python):
     PY = '& "%s" "%s"' % (_portable_python, os.path.join(SKILL_DIR, "scripts", "di.py"))
 elif os.name == "posix":
     _portable_python = os.path.join(SKILL_DIR, "runtime", "python", "bin", "python3")
-    if os.path.isfile(_portable_python):
+    if fs.is_file(_portable_python):
         PY = shlex.join([_portable_python, "-E", "-s", "-B", os.path.join(SKILL_DIR, "scripts", "di.py")])
 
 
@@ -196,7 +195,7 @@ def write_questions_md(job, qs):
         for i, o in enumerate(q["options"]):
             lines.append("  %d) %s%s" % (i + 1, o["label"], "  ← 推荐" if i == q.get("recommended", 0) else ""))
         lines.append("")
-    with open(job.p("questions.md"), "w", encoding="utf-8") as f:
+    with fs.open(job.p("questions.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
 
 
@@ -286,6 +285,8 @@ def cmd_new(a):
                      formats=[f for f in (a.format or "").split(",") if f], test_rules=getattr(a, "test_rules", None))
     out("已建立任务：%s" % job.dir)
     out("源文件：" + "；".join("%s=%s" % (s["alias"], s["path"]) for s in job.data["sources"]))
+    for warning in job.data.get("path_warnings", []):
+        out("[路径提示] " + warning["message"])
     if getattr(a, "evidence", None):
         register_evidence(job, a.evidence)
         out("已登记测试程序清单：%s" % a.evidence)
@@ -304,6 +305,8 @@ def cmd_new(a):
         return plan_result(job, do_plan(job))
     else:
         nxt("自动规划：%s plan \"%s\"" % (PY, job.dir))
+        return {"status": "created", "job": job.dir, "next_action": "plan",
+                "path_warnings": job.data.get("path_warnings", [])}
 
 
 def cmd_plan(a):
@@ -330,7 +333,7 @@ def cmd_questions(a):
     if not pend:
         out("没有待确认的问题。")
         return
-    out(open(job.p("questions.md"), encoding="utf-8").read())
+    out(fs.read_text(job.p("questions.md"), encoding="utf-8"))
 
 
 def _choice_indices(q, val):
@@ -616,7 +619,7 @@ def cmd_add_op(a):
     job = Job(a.job)
     try:
         if a.op.startswith("@"):
-            with open(a.op[1:], encoding="utf-8-sig") as stream:
+            with fs.open(a.op[1:], encoding="utf-8-sig") as stream:
                 data = json.load(stream)
         else:
             data = json.loads(a.op)
@@ -636,7 +639,7 @@ def cmd_draft(a):
 @draft_lock
 def generate_draft(job, *, defaults=False, check=False, raw_snapshot=False, discard_edits=False,
                    stop_if_unmapped=False, user_quote=None, plan=None, _authority=None):
-    if Job(job.dir).data.get("handoff_batch") or os.path.isfile(job.p("handoff-owner.json")):
+    if Job(job.dir).data.get("handoff_batch") or fs.is_file(job.p("handoff-owner.json")):
         from .handoff import require_delivery
         require_delivery(_authority, job, plan)
     from .profile import load as load_profile
@@ -693,7 +696,7 @@ def generate_draft(job, *, defaults=False, check=False, raw_snapshot=False, disc
         warns = wr.apply(plan["ops"], tmp)
     # 先留下新规划的原样副本（定稿时据此认出人工修改），上一版的人工修改在后面并入
     pristine = ensure_dir(job.p("草稿", ".原始"))
-    shutil.copy2(draft, os.path.join(pristine, os.path.basename(draft)))
+    fs.copy2(draft, os.path.join(pristine, os.path.basename(draft)))
     # 数字回溯校验：填入的数值和文字回到源文件核对，还原不出来的登记为未核，定稿会拦截；没读全的低置信度引用同样登记
     try:
         from . import verify
@@ -739,7 +742,8 @@ def generate_draft(job, *, defaults=False, check=False, raw_snapshot=False, disc
         job.save()
     for ln in mlines:
         out("  " + ln)
-    write_report(job, plan, draft, ver, warns, used_defaults=bool(pend))
+    path_warnings = job.artifact_warnings(draft=draft)
+    write_report(job, plan, draft, ver, warns, used_defaults=bool(pend), path_warnings=path_warnings)
     out("草稿已生成（v%d）：%s" % (ver, draft))
     out("  源文件快照（批注链接指向这里，已用黄色高亮被引用处）：%s" % os.path.join(os.path.dirname(draft), "源文件快照"))
     out("  审核报告：%s" % job.p("审核报告.md"))
@@ -756,6 +760,8 @@ def generate_draft(job, *, defaults=False, check=False, raw_snapshot=False, disc
         out("  [未核] %d 项需要确认（原有值本批未核 / 数据来源未核对 / 有未读取内容），已在批注标“⚠”；没处理之前 final 会拦截" % unresolved_count)
     for wmsg in (report["warnings"] + warns)[:10]:
         out("  [警告] " + wmsg)
+    for warning in path_warnings:
+        out("  [路径提示] " + warning["message"])
     if check:
         chk = check_with_office(draft)
         out("  办公软件打开校验：" + chk)
@@ -774,11 +780,11 @@ def generate_draft(job, *, defaults=False, check=False, raw_snapshot=False, disc
             "fills": len(report["fills"]), "unfilled": len(report["unfilled"]), "unverified": unresolved_count,
             "structure": "incomplete" if checked is None else "failed" if checked.has_errors() else "passed",
             "verification": delivery_check, "review_summary": review_summary(report, unv),
-            "warnings": list(dict.fromkeys(report["warnings"] + warns))}
+            "warnings": list(dict.fromkeys(report["warnings"] + warns)), "path_warnings": path_warnings}
     # Notes such as the sample correspondence and template fields left blank as requested are reported in the
     # message; only flagged warnings and unresolved items ask the recipient to check something.
     flagged = [w for w in result["warnings"] if "⚠" in w]
-    if not (unread or unresolved_count or result["stale"] or flagged) and result["structure"] == "passed":
+    if not (unread or unresolved_count or result["stale"] or flagged or path_warnings) and result["structure"] == "passed":
         result["next_action"] = "deliver_draft"
     else:
         refs = review_references(report)
@@ -786,6 +792,8 @@ def generate_draft(job, *, defaults=False, check=False, raw_snapshot=False, disc
     result["review_items"] = review_items(job, report)
     result["task_complete"] = result["structure"] == "passed"
     result["message"] = delivery_message(result, ver)
+    if path_warnings:
+        result["message"] += " 部分交付路径超过接收软件的打开上限，短目录建议见审核报告。"
     if result["structure"] != "passed":
         result.update(status="blocked", next_action="resolve_blockers", reason="草稿已保存，结构自检失败或未完成，请核对审核报告。")
     return result
@@ -853,6 +861,8 @@ def cmd_final(a):
             out("    " + c)
     for wmsg in res.get("warnings", [])[:8]:
         out("  [提示] " + wmsg)
+    for warning in res.get("path_warnings", []):
+        out("  [路径提示] " + warning["message"])
     for b in res.get("blockers", []):
         out("  [带着问题定稿] " + short(b, 100))
     for e in res["errors"]:
@@ -861,7 +871,8 @@ def cmd_final(a):
     out("终稿审核报告：%s" % res["report"])
     return {"status": "partial" if res["errors"] else "final_ready", "job": job.dir, "files": res["files"],
             "next_action": "review_export_errors" if res["errors"] else "deliver_final",
-            "errors": res["errors"], "warnings": res.get("warnings", []), "blockers": res.get("blockers", []), "report": res["report"]}
+            "errors": res["errors"], "warnings": res.get("warnings", []), "blockers": res.get("blockers", []),
+            "report": res["report"], "path_warnings": res.get("path_warnings", [])}
 
 
 def cmd_status(a):
@@ -872,7 +883,7 @@ def cmd_status(a):
     out("源文件：" + "；".join("%s=%s" % (s["alias"], s["path"]) for s in job.data["sources"]))
     out("问题：共 %d，未答 %d" % (len(qs), len(pending(qs))))
     out("草稿：" + ("；".join(os.path.basename(x) for x in job.drafts()) or "无"))
-    fins = glob.glob(job.p("终稿", "*"))
+    fins = fs.glob_in(job.p("终稿"), "*")
     out("终稿：" + ("；".join(os.path.basename(x) for x in fins) or "无"))
 
 
@@ -894,13 +905,11 @@ def cmd_profile(a):
 def cmd_convert(a):
     dst = a.out
     if not dst:
-        if not extended_path(a.file).is_file() or a.fmt not in office.WORD_FMT.keys() | office.EXCEL_FMT.keys():
+        if not fs.is_file(a.file) or a.fmt not in office.WORD_FMT.keys() | office.EXCEL_FMT.keys():
             raise DIError("请指定存在的文件和支持的输出格式")
-        root = os.path.abspath("整合输出")
-        storage = extended_path(root)
-        storage.mkdir(parents=True, exist_ok=True)
-        folder = os.path.basename(tempfile.mkdtemp(prefix="转换_", dir=storage))
-        dst = os.path.join(root, folder, os.path.splitext(os.path.basename(a.file))[0] + "." + a.fmt)
+        root = ensure_dir(os.path.abspath("整合输出"))
+        folder = fs.mkdtemp(prefix="转换_", dir=root)
+        dst = os.path.join(folder, fit_name(os.path.splitext(os.path.basename(a.file))[0], "." + a.fmt))
     dst = office.convert(a.file, a.fmt, dst=dst)
     out("已转换：%s" % dst)
 
@@ -908,6 +917,15 @@ def cmd_convert(a):
 def cmd_run(a):
     a.plan = True
     return cmd_new(a)
+
+
+def _print_batch_delivery(manifest, jobs, results):
+    if not results or len(results) != len(jobs) or any(row.get("status") != "draft_ready" for row in results):
+        return
+    from .batch_delivery import write_delivery
+    rows = [dict(row, id="J%d" % i) for i, row in enumerate(results, 1)]
+    delivered = write_delivery(fs.resolve(manifest), jobs, rows)
+    print("批量交付清单：" + delivered["delivery_report"], file=sys.stderr)
 
 
 # ----------------------------------------------------------------------- 批量
@@ -928,7 +946,7 @@ def cmd_batch(a):
         rows = []
         if not a.targets:
             raise DIError("批量建清单需要 --targets 指定目标文件或通配符")
-        targets = sorted({p for t in split_paths(a.targets) for p in expand_pattern(t) if os.path.isfile(p)})
+        targets = sorted({p for t in split_paths(a.targets) for p in expand_pattern(t) if fs.is_file(p)})
         if not targets:
             raise DIError("没有找到匹配的目标文件：%s" % a.targets)
         common = split_paths(a.sources)
@@ -940,7 +958,7 @@ def cmd_batch(a):
             rows.append({"目标": os.path.abspath(t), "源文件": join_paths([os.path.abspath(s) for s in srcs]),
                          "任务": a.task or "", "格式": a.format or "", "排版": ""})
         path = a.manifest or "批量清单.csv"
-        with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        with fs.open(path, "w", encoding="utf-8-sig", newline="") as f:
             wr = csv.DictWriter(f, fieldnames=["目标", "源文件", "任务", "格式", "排版"])
             wr.writeheader()
             wr.writerows(rows)
@@ -960,7 +978,7 @@ def cmd_batch(a):
         from subprocess import TimeoutExpired
         from .child_process import run_child
         from batch_pool import JOB_TIMEOUT
-        paths = [os.path.normcase(os.path.realpath(job.dir)) for job in jobs]
+        paths = [os.path.normcase(fs.resolve(job.dir)) for job in jobs]
         if len(set(paths)) != len(paths):
             raise DIError("批量清单有重复任务目录，无法并行生成草稿。")
         if not jobs:
@@ -990,13 +1008,21 @@ def cmd_batch(a):
         codes = {rc for rc, _ in results}
         if codes - {0, 3, 4}:
             return 2
+        if codes == {0}:
+            try:
+                _print_batch_delivery(a.manifest, jobs, [json.loads(result) for _, result in results])
+            except (TypeError, ValueError) as exc:
+                raise DIError("批量草稿已生成，交付索引缺少有效的工作进程回执。") from exc
         return 4 if 4 in codes else 3 if 3 in codes else 0
     failed = False
+    delivered = []
     for job in jobs:
         out("== %s" % os.path.basename(job.dir))
         try:
             if a.action == "draft":
-                cmd_draft(argparse.Namespace(job=job.dir, defaults=a.defaults, check=False, user_quote=a.user_quote))
+                row = cmd_draft(argparse.Namespace(job=job.dir, defaults=a.defaults, check=False, user_quote=a.user_quote))
+                if row:
+                    delivered.append(row)
             elif a.action == "final":
                 cmd_final(argparse.Namespace(job=job.dir, draft=None, format=a.format, reviewer_comments=a.reviewer_comments,
                                              strip_template_comments=False, template_comments=a.template_comments,
@@ -1004,6 +1030,8 @@ def cmd_batch(a):
         except DIError as e:
             out("  [失败] %s" % e)
             failed = True
+    if not failed:
+        _print_batch_delivery(a.manifest, jobs, delivered)
     return 2 if failed else 0
 
 
@@ -1204,7 +1232,7 @@ def main(argv=None):
     s.add_argument("--evidence", help="批量回答的共同程序清单，或 J1、J2 到独立证据路径的 JSON 目录")
     s.set_defaults(fn=cmd_batch)
 
-    for command in ("run", "answer", "draft", "final", "batch"):
+    for command in ("new", "run", "answer", "draft", "final", "batch"):
         sp.choices[command].add_argument("--json", action="store_true", help="输出单个 JSON；待答、拦截按 status 区分")
         sp.choices[command].add_argument("--strict-exit", action="store_true", help="配合 --json，待答返回 3、拦截返回 4")
     sp.choices["answer"].add_argument("--draft", action="store_true", help="用本轮规划生成草稿；仍有问题时返回选项")
@@ -1216,7 +1244,7 @@ def main(argv=None):
     try:
         resolve_text_args(a)
         if machine:
-            with open(os.devnull, "w", encoding="utf-8") as sink, contextlib.redirect_stdout(sink):
+            with fs.open(os.devnull, "w", encoding="utf-8") as sink, contextlib.redirect_stdout(sink):
                 result = a.fn(a)
             out(json.dumps(result, ensure_ascii=False))
             return {"needs_answers": 3 if a.strict_exit else 0, "blocked": 4 if a.strict_exit else 0, "partial": 2}.get(result["status"], 0)
@@ -1231,5 +1259,6 @@ def main(argv=None):
         out("错误：%s" % e)
         return 2
     except OSError as e:
-        out(json.dumps({"status": "error", "reason": str(e), "next_action": "check_files"}, ensure_ascii=False) if machine else "文件访问失败：%s" % e)
+        reason = fs.error_message(e)
+        out(json.dumps({"status": "error", "reason": reason, "next_action": "check_files"}, ensure_ascii=False) if machine else "文件访问失败：%s" % reason)
         return 2

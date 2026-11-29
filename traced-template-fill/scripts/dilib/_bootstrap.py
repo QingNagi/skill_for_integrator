@@ -11,15 +11,15 @@ import platform
 import stat
 import sys
 import sysconfig
-import tempfile
 import time
 import zipfile
 from pathlib import Path
 
 from .child_process import tesseract_path
 from .common import extended_path as _long
+from . import fs
 
-_ROOT = Path(__file__).resolve().parents[2]
+_ROOT = fs.resolve(Path(__file__)).parents[2]
 _VENDOR = _ROOT / "vendor"
 _notes = []
 _cache = {}
@@ -39,11 +39,11 @@ def notes():
 def _pin_file(name):
     # A standalone skill carries the trusted pins alongside its configuration.
     path = _ROOT / "config" / name
-    return path if path.is_file() else _ROOT / "vendor" / name
+    return path if fs.is_file(path) else _ROOT / "vendor" / name
 
 
 def wheel_manifest():
-    return json.loads(_pin_file("wheels.lock.json").read_text(encoding="utf-8"))
+    return json.loads(fs.read_text(_pin_file("wheels.lock.json"), encoding="utf-8"))
 
 
 def _digest(stream):
@@ -54,13 +54,13 @@ def _digest(stream):
 
 
 def sha256_of(path):
-    with open(path, "rb") as stream:
+    with fs.open(path, "rb") as stream:
         return _digest(stream).hexdigest()
 
 
 def is_good(path, size, sha):
     try:
-        return os.path.getsize(path) == size and sha256_of(path) == sha
+        return fs.stat(path).st_size == size and sha256_of(path) == sha
     except OSError:
         return False
 
@@ -81,19 +81,20 @@ def _link(info):
 
 
 def _verified_cache(dest, archive):
-    if not dest.is_dir() or _link(dest.lstat()):
+    dest = Path(fs.plain(dest))
+    if not fs.is_dir(dest) or _link(fs.lstat(dest)):
         return False
-    names = {entry.filename for entry in archive.infolist() if not entry.is_dir()}
+    names = {entry.filename for entry in archive.infolist() if not entry.filename.endswith("/")}
     record = next(n for n in names if n.endswith(".dist-info/RECORD"))
     expected = archive.read(record)
-    if (dest / record).read_bytes() != expected:
+    if fs.read_bytes(dest / record) != expected:
         return False
     # A cached directory is an import root. Reject injected files and reparse points.
     actual = set()
-    for folder, dirs, files in os.walk(dest):
+    for folder, dirs, files in fs.walk(dest):
         for item in dirs + files:
             path = Path(folder) / item
-            if _link(path.lstat()):
+            if _link(fs.lstat(path)):
                 return False
         actual.update((Path(folder) / item).relative_to(dest).as_posix() for item in files)
     if names != actual:
@@ -103,9 +104,9 @@ def _verified_cache(dest, archive):
         if name == record:
             continue
         path = dest / name
-        if path.stat().st_size != int(length):
+        if fs.stat(path).st_size != int(length):
             return False
-        with path.open("rb") as src:
+        with fs.open(path, "rb") as src:
             value = base64.urlsafe_b64encode(_digest(src).digest()).decode("ascii").rstrip("=")
         if h != "sha256=" + value:
             return False
@@ -120,10 +121,10 @@ def _publish_wheel(stage, dest):
     delay = 0.05
     while True:
         try:
-            os.rename(stage, dest)
+            fs.rename(stage, dest)
             return
         except OSError as exc:
-            if dest.exists():
+            if fs.exists(dest):
                 return  # A concurrent publisher won. The caller verifies its tree.
             if getattr(exc, "winerror", None) not in (5, 32, 33) or time.monotonic() >= deadline:
                 raise
@@ -133,17 +134,17 @@ def _publish_wheel(stage, dest):
 
 def _unpack(path, spec, cache):
     name, size, digest, _ = spec
-    with path.open("rb") as stream:
+    with fs.open(path, "rb") as stream:
         if path.name != name or os.fstat(stream.fileno()).st_size != size or _digest(stream).hexdigest() != digest:
             raise ValueError("轮子校验失败：" + name)
         stream.seek(0)
-        with zipfile.ZipFile(stream) as archive:
-            cache.mkdir(parents=True, exist_ok=True)
+        with fs.zip_open(stream) as archive:
+            fs.mkdir(cache, parents=True, exist_ok=True)
             dest = cache / digest
-            if not dest.exists():
-                with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            if not fs.exists(dest):
+                with fs.temporary_directory(dir=cache) as tmp:
                     stage = Path(tmp) / "wheel"
-                    archive.extractall(stage)
+                    archive.extractall(fs.storage(stage))
                     _publish_wheel(stage, dest)
             if not _verified_cache(dest, archive):
                 raise ValueError("轮子缓存校验失败：" + str(dest))
@@ -158,7 +159,7 @@ def _vendor_packages():
     lock = wheel_manifest()
     root = _vendor_root()
     tag = platform_tag()
-    full = (root / "wheels" / (tag or "unsupported")).is_dir() and sys.version_info[:2] == (3, 14)
+    full = fs.is_dir(root / "wheels" / (tag or "unsupported")) and sys.version_info[:2] == (3, 14)
     packages = [(root / "py", spec) for key, spec in lock["pure"].items()
                 if full or key in ("pypdf", "typing_extensions")]
     if full:
@@ -170,11 +171,11 @@ def delivery_mode():
     """Source installs use host libraries; kits keep their advertised dependency set."""
     if os.environ.get("DI_NO_VENDOR"):
         return "system"
-    if (_ROOT / "runtime/python").is_dir():
+    if fs.is_dir(_ROOT / "runtime/python"):
         return "full"
     marker = _vendor_root() / "pdf-mode.txt"
-    if marker.is_file():
-        mode = marker.read_text(encoding="ascii").strip()
+    if fs.is_file(marker):
+        mode = fs.read_text(marker, encoding="ascii").strip()
         if mode not in ("full", "lite"):
             from .common import DIError
             raise DIError("PDF 组件清单损坏，请恢复离线套装。")
@@ -230,7 +231,7 @@ def _parser_signature():
                 # A lookup reads only an existing JSON model. Actual parsing still
                 # authenticates all wheels and every extracted file in activate_vendor.
                 try:
-                    present = all((folder / spec[0]).stat().st_size == spec[1] for folder, spec in packages)
+                    present = all(fs.stat(folder / spec[0]).st_size == spec[1] for folder, spec in packages)
                 except OSError:
                     present = False
                 if present:
@@ -266,8 +267,8 @@ def _probe_ocr(options):
         return "".join("".join(line["text"].split()) for line in recognize_image(image, options)).upper()
 
     path = _ROOT / "assets/offline-ocr.png"
-    if path.is_file() or (_ROOT / "runtime/python").is_dir():
-        with Image.open(path) as image:
+    if fs.is_file(path) or fs.is_dir(_ROOT / "runtime/python"):
+        with Image.open(fs.storage(path)) as image:
             sample = sample_text(image)
         if "中文离线识别" not in sample or "OFFLINEDOCUMENT2026" not in sample:
             raise ValueError("中英文样张识别失败")
@@ -293,7 +294,7 @@ def ocr_hint(probe=False):
         signature, res["hint"] = "off", "DI_OCR=off 已关闭扫描页识别。"
     else:
         try:
-            manifest = json.loads(_pin_file("ocr.lock.json").read_text(encoding="utf-8"))
+            manifest = json.loads(fs.read_text(_pin_file("ocr.lock.json"), encoding="utf-8"))
             if override:
                 tesseract_path(override)
                 engine = sha256_of(executable)

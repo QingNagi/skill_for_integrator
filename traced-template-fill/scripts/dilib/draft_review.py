@@ -7,6 +7,7 @@ import os
 
 from . import office
 from .common import out, short
+from . import fs
 
 
 def pending(qs):
@@ -42,7 +43,7 @@ def check_with_office(path):
         return "失败：%s" % e
 
 
-def write_report(job, plan, draft, ver, warns, used_defaults=False):
+def write_report(job, plan, draft, ver, warns, used_defaults=False, path_warnings=()):
     from pathlib import Path
     from .decisions import HEAD_LABEL, ledger
     rep = plan["report"]
@@ -71,12 +72,14 @@ def write_report(job, plan, draft, ver, warns, used_defaults=False):
         if model.m.get("backend_note"):
             runtime.insert(0, "> ⚠ %s 已降级读取。%s" % (alias, model.m["backend_note"]))
     L[2:2] = runtime
+    if path_warnings:
+        L[2:2] = ["## 交付路径提示", ""] + ["- " + item["message"] for item in path_warnings] + [""]
     if job.data.get("word_questions", {}).get(os.path.basename(draft)):
         L += ["## 在 Word 中核对来源或样品",
               "在草稿开头的“Word 核对”批注下，用自己的姓名直接回复“确认 N”，N 对应批注里的选项。"
               "有明确提示时也可回复“确认”。定稿时会读取署名和原话，将决定保存到 decisions.jsonl。"
               "所选答案影响填写时，请重新生成草稿，复核新值。仅标记已解决无法记录确认人。", ""]
-    if os.path.isfile(job.p("decisions.jsonl")):
+    if fs.is_file(job.p("decisions.jsonl")):
         L += ["本任务的关键确认原话和涉及的问题、草稿版本保存在同目录 decisions.jsonl。", ""]
     if answers:
         L += ["## 已确认的问题"]
@@ -115,5 +118,5 @@ def write_report(job, plan, draft, ver, warns, used_defaults=False):
         L += ["## 警告"] + ["- " + x for x in rep["warnings"] + list(warns)] + [""]
     from .pdf_ocr import snapshot_evidence
     L.extend(snapshot_evidence(job, job.source_models()))
-    with open(job.p("审核报告.md"), "w", encoding="utf-8") as f:
+    with fs.open(job.p("审核报告.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(L))

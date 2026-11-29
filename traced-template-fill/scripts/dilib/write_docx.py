@@ -6,8 +6,6 @@ import copy
 import datetime
 import os
 import re
-import shutil
-from collections import Counter
 from xml.etree import ElementTree as ET
 
 from .common import TOOL_AUTHOR, TOOL_INITIALS, ensure_dir, norm_text, read_json, short, write_json
@@ -17,6 +15,8 @@ from .ooxml import (CT_COMMENTS, IMAGE_CT, NS, PPR_ORDER, RPR_ORDER, RT_COMMENTS
                     get_ppr, make_par, make_ppr, make_rpr, make_run, parse_xml_fragment, qn, remove_child, set_child, w)
 from .profile import size_pt
 from .read_docx import DocxReader
+from .names import snapshot_names
+from . import fs
 
 EMU_PER_CM = 360000
 START_MARKS = {w("bookmarkStart"), w("commentRangeStart")}
@@ -58,24 +58,9 @@ class Snapshots:
 
     def file_for(self, alias):
         if not self.names:
-            candidates = {}
-            for source in self.job.data["sources"]:
-                key = source["alias"]
-                md = self.job.model(key).m
-                base = os.path.basename(md["path"])
-                ext = os.path.splitext(md["work"])[1].lower()
-                if ext in (".docx", ".xlsx") and os.path.splitext(base)[1].lower() != ext:
-                    base = os.path.splitext(base)[0] + ext
-                candidates[key] = base
-            counts = Counter(name.casefold() for name in candidates.values())
-            reserved = set(counts)
-            for key, base in candidates.items():
-                if counts[base.casefold()] > 1:
-                    base = key + "_" + base
-                    while base.casefold() in reserved:
-                        base = key + "_" + base
-                self.names[key] = base
-                reserved.add(base.casefold())
+            keys = (source["alias"] for source in self.job.data["sources"])
+            models = ((key, self.job.model(key).m) for key in keys)
+            self.names = snapshot_names((key, md["path"], md["work"]) for key, md in models)
         return self.names[alias]
 
     def link(self, alias, ref):
@@ -103,7 +88,7 @@ class Snapshots:
                 self._docx(md["work"], dst, self.refs.get(alias, set()))
             else:
                 src = md["work"] if md["type"] == "xlsx" and md["work"].lower().endswith(".xlsx") else md["path"]
-                shutil.copy2(src, dst)
+                fs.copy2(src, dst)
         write_json(self.reg_file, {k: sorted(v) for k, v in self.refs.items()})
 
     def _docx(self, work, dst, refs):
@@ -540,8 +525,8 @@ class DocxWriter:
             return None
         fp = info.get("file")
         data = None
-        if fp and os.path.exists(fp):
-            data = open(fp, "rb").read()
+        if fp and fs.exists(fp):
+            data = fs.read_bytes(fp)
         elif info.get("part"):
             try:
                 data = Package(md["work"]).parts.get(info["part"])

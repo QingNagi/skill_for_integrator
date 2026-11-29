@@ -5,6 +5,7 @@ import shlex
 import sys
 
 from .common import DIError
+from . import fs
 
 
 def launcher_text(interpreter, entry, windows):
@@ -24,18 +25,18 @@ def launcher_text(interpreter, entry, windows):
 
 
 def write_launchers(sealed_manifest):
-    manifest = Path(sealed_manifest).resolve()
+    manifest = fs.resolve(Path(sealed_manifest))
     if manifest.name != "handoff.json":
         raise DIError("请从本批专属的 handoff.json 封存文件生成启动脚本。")
     windows = os.name == "nt"
     platform = "windows" if windows else "linux"
     launcher = manifest.with_name("出稿.cmd" if windows else "出稿.sh")
-    entry = Path(__file__).resolve().parents[1] / "di.py"
+    entry = fs.resolve(Path(__file__)).parents[1] / "di.py"
     body = launcher_text(str(Path(sys.executable).absolute()), str(entry), windows).encode("utf-8")
     try:
-        fd = os.open(launcher, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o755)
+        fd = fs.raw_open(launcher, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o755)
     except FileExistsError:
-        if launcher.is_symlink() or not launcher.is_file() or launcher.read_bytes() != body:
+        if fs.is_symlink(launcher) or not fs.is_file(launcher) or fs.read_bytes(launcher) != body:
             raise DIError("已有交接脚本内容不同，已保留。请在独立终端从正式技能入口执行 deliver 并指定封存清单。")
     else:
         with os.fdopen(fd, "wb") as output:

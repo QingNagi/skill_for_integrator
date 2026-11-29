@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .common import DIError, read_json, write_json
+from . import fs
 
 
 def project_dir(job=None):
@@ -18,36 +19,36 @@ def project_dir(job=None):
 def user_dir():
     override = os.environ.get("DI_USER_DATA_DIR")
     if override:
-        return Path(override).expanduser().resolve()
+        return fs.resolve(Path(override).expanduser())
     base = os.environ.get("APPDATA" if os.name == "nt" else "XDG_CONFIG_HOME")
     return (Path(base) if base else Path.home() / ".config") / "traced-template-fill"
 
 
 def migrate_installed_rules(skill_dir):
-    current = Path(skill_dir).resolve()
-    if not (current / ".offline-payload.sha256").is_file() or not re.fullmatch(r"[0-9a-f]{24}|[0-9a-f]{64}", current.name):
+    current = fs.resolve(Path(skill_dir))
+    if not fs.is_file(current / ".offline-payload.sha256") or not re.fullmatch(r"[0-9a-f]{24}|[0-9a-f]{64}", current.name):
         return
     folder = user_dir()
     destination = folder / "learned.json"
     if current.name in read_json(destination, {}).get("migrated_installs", []):
         return
     legacy = []
-    for install in current.parent.iterdir():
+    for install in fs.iterdir(current.parent):
         marker = install / ".offline-payload.sha256"
         learned = install / "config" / "rules" / "learned.json"
-        if not learned.is_file():
+        if not fs.is_file(learned):
             learned = install / "rules" / "learned.json"
-        if (install.resolve() != install or not re.fullmatch(r"[0-9a-f]{24}|[0-9a-f]{64}", install.name)
-                or not marker.is_file() or not learned.is_file() or learned.resolve() != learned):
+        if (fs.resolve(install) != install or not re.fullmatch(r"[0-9a-f]{24}|[0-9a-f]{64}", install.name)
+                or not fs.is_file(marker) or not fs.is_file(learned) or fs.resolve(learned) != learned):
             continue
-        if marker.read_text(encoding="ascii").strip().lower().startswith(install.name):
+        if fs.read_text(marker, encoding="ascii").strip().lower().startswith(install.name):
             legacy.append(learned)
     with locked_preferences(folder):
         records = read_json(destination, {})
         if current.name in records.get("migrated_installs", []):
             return
         answers = records.setdefault("answers", {})
-        for path in sorted(legacy, key=lambda p: p.stat().st_mtime, reverse=True):
+        for path in sorted(legacy, key=lambda p: fs.stat(p).st_mtime, reverse=True):
             for key, value in read_json(path, {}).get("answers", {}).items():
                 answers.setdefault(key, value)
         records.setdefault("migrated_installs", []).append(current.name)
@@ -64,8 +65,8 @@ def mappings(skill_dir, job):
 
 @contextmanager
 def locked_preferences(folder, lock_name="learned.lock"):
-    folder.mkdir(parents=True, exist_ok=True)
-    with (folder / lock_name).open("a+b") as lock:
+    fs.mkdir(folder, parents=True, exist_ok=True)
+    with fs.open(folder / lock_name, "a+b") as lock:
         if os.name == "nt":
             import msvcrt
             # Windows byte-range locks can extend beyond end-of-file.

@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "traced-template-fill" / "scripts"))
-from dilib import office
+from dilib import office, stage
 from dilib._bootstrap import _long
 
 
@@ -74,13 +74,18 @@ class OfficeLongPathTests(unittest.TestCase):
             parent /= "长" * min(50, 214 - len(str(parent / "结果.docx")))
         dst = parent / "结果.docx"
 
-        def convert(_soffice, input_path, _fmt, output_path):
+        def convert(command, **kw):
+            input_path = Path(command[-1])
+            output = Path(command[command.index("--outdir") + 1])
             self.assertEqual(input_path, src)
-            self.assertNotEqual(Path(output_path).parent, parent)
-            Path(output_path).write_bytes(b"converted")
+            self.assertNotEqual(output.parent, parent)
+            self.assertIn("-env:UserInstallation=" + (output.parent / "p").as_uri(), command)
+            (output / (input_path.stem + ".docx")).write_bytes(b"converted")
+            return office.subprocess.CompletedProcess(command, 0)
 
-        with patch.object(office, "_engines", return_value=[("lo", "soffice")]), \
-                patch.object(office, "_lo_convert", side_effect=convert):
+        with patch.dict(os.environ, DI_OFFICE_STAGE="auto"), \
+                patch.object(office, "_engines", return_value=[("lo", "soffice")]), \
+                patch.object(office, "run_child", side_effect=convert):
             self.assertEqual(office.convert_many([(src, dst, "docx")]), {dst: None})
         self.assertEqual(dst.read_bytes(), b"converted")
 
@@ -90,14 +95,15 @@ class OfficeLongPathTests(unittest.TestCase):
         marker = b"[ZoneTransfer]\r\nZoneId=3\r\n"
         Path(str(_long(src)) + ":Zone.Identifier").write_bytes(marker)
 
-        def inspect(progid, kind, pairs):
-            staged_src, _, _ = pairs[0]
+        with stage.workspace("word") as work:
+            staged_src = work / "in0.doc"
+            stage.copy_with_streams(src, staged_src)
             self.assertEqual(Path(str(staged_src) + ":Zone.Identifier").read_bytes(), marker)
-            return self.backend(progid, kind, pairs)
 
         dst = self.root / "输出.docx"
         with patch.object(office, "_engines", return_value=[("com", "Word.Application")]), \
                 patch.object(office, "word_workfile_error", return_value=None), \
-                patch.object(office, "_com_batch", side_effect=inspect):
-            self.assertEqual(office.convert_many([(src, dst, "docx")]), {dst: None})
+                patch.object(office, "_com_batch") as backend:
+            self.assertIn("受保护", office.convert_many([(src, dst, "docx")])[dst])
+            backend.assert_not_called()
         self.assertEqual(Path(str(_long(src)) + ":Zone.Identifier").read_bytes(), marker)

@@ -18,6 +18,7 @@ from .environment import environment_lines
 from .common import TOOL_AUTHOR
 from .ooxml import validate_package_limits
 from .safe_xml import parse_xml
+from . import fs
 
 ERROR, WARN, INFO = 'error', 'warn', 'info'
 SEV_NAME = {ERROR: '严重', WARN: '注意', INFO: '登记'}
@@ -103,7 +104,7 @@ class Pkg(object):
         self.namespaces = {}
 
     def open(self):
-        self.zf = zipfile.ZipFile(self.path)
+        self.zf = fs.zip_open(self.path)
         validate_package_limits(self.zf)
         self.infos = self.zf.infolist()
         self.names = [i.filename for i in self.infos]
@@ -684,7 +685,7 @@ _SNAP = {}
 def _snapshot_info(path):
     '''读快照文件，返回 ('docx', 书签名集合) / ('xlsx', 工作表名集合) / ('other', None) / (None, 错误说明)；按路径+修改时间+大小缓存。'''
     try:
-        st = os.stat(path)
+        st = fs.stat(path)
         key = (path, st.st_mtime, st.st_size)
     except OSError:
         key = (path, 0, 0)
@@ -695,7 +696,7 @@ def _snapshot_info(path):
     try:
         if ext in ('.docx', '.docm', '.dotx'):
             names = set()
-            with zipfile.ZipFile(path) as z:
+            with fs.zip_open(path) as z:
                 validate_package_limits(z)
                 for n in z.namelist():
                     if re.match('^word/(document|header[0-9]*|footer[0-9]*|footnotes|endnotes)[.]xml$', n):
@@ -706,7 +707,7 @@ def _snapshot_info(path):
             res = ('docx', names)
         elif ext in ('.xlsx', '.xlsm', '.xltx'):
             sheets = set()
-            with zipfile.ZipFile(path) as z:
+            with fs.zip_open(path) as z:
                 validate_package_limits(z)
                 root = parse_xml(z.read('xl/workbook.xml'))
             for el in root.iter(q(NS_X, 'sheet')):
@@ -769,7 +770,7 @@ def check_links(pkg, rep):
                 continue
             snap = rp if os.path.isabs(rp) else os.path.normpath(os.path.join(base, rp))
             fn = os.path.basename(rp)
-            if not os.path.isfile(snap):
+            if not fs.is_file(snap):
                 rep.add(WARN, 'link-snap-missing', part, '超链接指向的快照文件不存在，没法核对 anchor“%s”：%s' % (anchor, fn))
                 continue
             kind, info = _snapshot_info(snap)
@@ -990,7 +991,7 @@ def check_xlsx(pkg, rep):
 def check_file(path, kind=None):
     '''返回 Report。文件不存在、不是 zip 也只登记为 error，不抛异常。'''
     rep = Report(path)
-    if not os.path.isfile(path):
+    if not fs.is_file(path):
         rep.add(ERROR, 'file-missing', '', '文件不存在：%s' % os.path.basename(path))
         return rep
     pkg = Pkg(path, rep)

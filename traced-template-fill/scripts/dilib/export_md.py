@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import os
-import shutil
 
 from .content import Model, render_runs
 from .read_docx import DocxReader
+from . import fs
 
 
 def _cell(c):
@@ -60,6 +60,6 @@ def docx_to_md(path, out_path):
                 if r == 0:
                     lines.append("|" + "---|" * b["ncols"])
             lines.append("")
-    with open(out_path, "w", encoding="utf-8") as f:
+    with fs.open(out_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines).strip() + "\n")
     return out_path

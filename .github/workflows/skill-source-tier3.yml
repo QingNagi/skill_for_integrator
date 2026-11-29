@@ -1,0 +1,46 @@
+name: Skill source Tier 3
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  claude-code:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.13'
+      - name: Install the evaluator and fixture generation dependencies
+        run: |
+          python -m pip download --only-binary=:all: --no-deps -d "$RUNNER_TEMP" skillevaluator==1.2.1
+          cd "$RUNNER_TEMP"
+          echo 'cfdd052adbcab802151017b3a283cbdeda33f80a71472ba193c8c1ffccc9cb9b  skillevaluator-1.2.1-py3-none-any.whl' | sha256sum -c -
+          python -m pip install './skillevaluator-1.2.1-py3-none-any.whl[tier3]' 'python-docx==1.2.0' 'openpyxl==3.1.5'
+      - name: Verify grading and stage the reviewed synthetic dataset
+        run: |
+          python -B evals/test_grader.py
+          python -B evals/prepare.py "$RUNNER_TEMP/traced-template-fill"
+          skillevaluator tier3 validate "$RUNNER_TEMP/traced-template-fill" --strict --harbor-contract
+      - name: Compare Claude Code with and without the skill in Docker
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          SKILL_EVAL_LLM_PROVIDER: nv_build
+        run: |
+          : "${NVIDIA_API_KEY:?Set the NVIDIA_API_KEY Actions secret for Tier 3.}"
+          docker info --format '{{.ServerVersion}}'
+          docker compose version
+          skillevaluator validate "$RUNNER_TEMP/traced-template-fill" --tiers 3 \
+            --no-autopilot --block-on-agent-eval --agents claude-code --env-mode docker \
+            --n-attempts 1 --n-concurrent 2 --results-dir "$RUNNER_TEMP/tier3-runs" \
+            --evaluated-source-repository "$GITHUB_REPOSITORY" --evaluated-source-revision "$GITHUB_SHA" \
+            --report cli,json,html --output-dir "$RUNNER_TEMP/tier3"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: skill-source-tier3-claude-code
+          path: |
+            ${{ runner.temp }}/tier3/*.json
+            ${{ runner.temp }}/tier3/*.html
