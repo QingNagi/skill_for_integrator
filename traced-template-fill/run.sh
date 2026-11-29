@@ -15,7 +15,11 @@ case "$skill" in
                 if [ -L "$binding" ]; then
                     exec "$binding/runtime/python/bin/python3" -E -s -B -X utf8 "$binding/scripts/di.py" "$@"
                 fi ;;
-            MINGW*|MSYS*|CYGWIN*) exec "$skill/run.cmd" "$@" ;;
+            MINGW*|MSYS*|CYGWIN*) binding="$registry/win64"
+                if [ -x "$binding/runtime/python/python.exe" ]; then
+                    exec "$binding/runtime/python/python.exe" -B -X utf8 "$binding/scripts/di.py" "$@"
+                fi
+                exec "$skill/run.cmd" "$@" ;;
         esac ;;
 esac
 if [ -x "$skill/runtime/python/bin/python3" ]; then

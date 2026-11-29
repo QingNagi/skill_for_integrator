@@ -36,7 +36,7 @@ if ($python -and $python.Source -notmatch '\\Microsoft\\WindowsApps\\python.exe$
     }
 }
 if ($SourceOnly) { throw 'Source-only installation requires Python 3.10+' }
-$tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 $cache = if ($env:DI_RUNTIME_DIR) { $env:DI_RUNTIME_DIR } else {
     $local = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [Environment]::GetFolderPath('LocalApplicationData') }
     Join-Path $local 'traced-template-fill\offline'
@@ -48,11 +48,33 @@ try {
     $copy = Join-Path $work.FullName $archive
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $archive) -Destination $copy
     Confirm-ReleaseFile $archive $copy
-    & $tar -xf $copy -C $work.FullName 'traced-template-fill/offline-runtime/payload.zip'
-    if ($LASTEXITCODE) { throw 'Cannot open runtime companion' }
-    & $tar -xf (Join-Path $work.FullName 'traced-template-fill\offline-runtime\payload.zip') -C $work.FullName 'traced-template-fill/runtime/python'
-    if ($LASTEXITCODE) { throw 'Cannot extract the offline interpreter' }
-    & (Join-Path $work.FullName 'traced-template-fill\runtime\python\python.exe') @arguments
+    $payloadPath = Join-Path $work.FullName 'payload.zip'
+    $outer = [IO.Compression.ZipFile]::OpenRead($copy)
+    try {
+        $member = $outer.GetEntry('traced-template-fill/offline-runtime/payload.zip')
+        if (!$member) { throw 'Cannot find the offline runtime payload' }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($member, $payloadPath)
+    } finally {
+        $outer.Dispose()
+    }
+
+    $pythonDir = [IO.Directory]::CreateDirectory((Join-Path $work.FullName 'python')).FullName
+    $payload = [IO.Compression.ZipFile]::OpenRead($payloadPath)
+    try {
+        $prefix = 'traced-template-fill/runtime/python/'
+        foreach ($entry in $payload.Entries) {
+            if (!$entry.FullName.StartsWith($prefix, [StringComparison]::Ordinal)) { continue }
+            $name = $entry.FullName.Substring($prefix.Length)
+            if ($name -cmatch '^[A-Za-z0-9_][A-Za-z0-9_.-]*$') {
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $pythonDir $name))
+            }
+        }
+    } finally {
+        $payload.Dispose()
+    }
+    $launcher = Join-Path $pythonDir 'python.exe'
+    if (![IO.File]::Exists($launcher)) { throw 'Cannot find the offline interpreter' }
+    & $launcher @arguments
     $result = $LASTEXITCODE
 } finally {
     if ($work.Parent.FullName -eq $tempBase -and !($work.Attributes -band [IO.FileAttributes]::ReparsePoint)) {

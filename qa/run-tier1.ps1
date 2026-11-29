@@ -9,6 +9,7 @@ param(
     [string]$SkillSpector = $env:SKILLEVALUATOR_SKILLSPECTOR_PATH,
     [string]$Gitleaks = 'gitleaks',
     [switch]$ScannerDiagnostics,
+    [ValidateRange(0,100)][int]$MaximumRawRisk = 100,
     [Parameter(ParameterSetName='Package')][switch]$SourceGate,
     [string]$PreviousVersion
 )
@@ -246,6 +247,7 @@ try {
         $evidence.quality_grade = $report.quality_summary.grade
         $evidence.harness_profiles = @($profiles.metadata.harnesses)
         $evidence.harness_not_loaded = @($harness.findings | Where-Object { $_.metadata.effect -eq 'not_loaded' })
+        $evidence.maximum_raw_risk = $MaximumRawRisk
         $evidence.source_gate_passed = (
             $exitCode -eq 0 -and $report.results.Count -eq 13 -and
             @($report.results | Where-Object status -ne 'passed').Count -eq 0 -and
@@ -260,6 +262,7 @@ try {
             $raw.metadata.skillspector_version -eq '2.13.7' -and $raw.analysis_completeness.is_complete -eq $true -and
             $raw.analysis_completeness.status -eq 'complete' -and
             $null -ne $evidence.applicable_risk_score -and $evidence.applicable_risk_score -le 35 -and
+            $null -ne $raw.risk_assessment.score -and $raw.risk_assessment.score -le $MaximumRawRisk -and
             $evidence.raw_counts.MEDIUM -le 3 -and
             $raw.suppressed_count -eq 0 -and $evidence.raw_counts.HIGH -eq 0 -and $evidence.raw_counts.CRITICAL -eq 0
         )

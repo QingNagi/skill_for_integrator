@@ -1,4 +1,5 @@
 """1.4.1: launcher behaviour that can be checked anywhere, Windows runs where available, version check."""
+import json
 import os
 import re
 import shutil
@@ -41,6 +42,11 @@ class LauncherTextTests(unittest.TestCase):
         for step in ("copy", "hash", "checksum", "extract", "install"):
             self.assertIn('if "%step%"=="' + step + '" echo', text)
 
+    def test_paired_installer_can_extract_the_interpreter_without_tar(self):
+        installer = (REPO / "tools/offline/deploy-install.ps1").read_text(encoding="utf-8")
+        self.assertNotIn("tar.exe", installer)
+        self.assertIn("ZipFile", installer)
+
     def test_line_ending_rules(self):
         rules = (REPO / ".gitattributes").read_text(encoding="ascii")
         self.assertRegex(rules, r"(?m)^\*\.cmd\s+text eol=crlf$")
@@ -67,6 +73,37 @@ class WindowsLauncherTests(unittest.TestCase):
             result = self.run_cmd([str(stub), os.path.dirname(sys.executable)], tmp)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn(os.path.normcase(sys.executable), os.path.normcase(result.stdout.decode("utf-8", "replace")))
+
+    def test_git_bash_passes_spaced_arguments_in_a_registered_project(self):
+        import winreg
+
+        embedded = os.environ.get("DI_TEST_EMBEDDED_PYTHON")
+        if not embedded:
+            self.skipTest("requires the bundled Windows interpreter")
+        git_bash = os.environ.get("CLAUDE_CODE_GIT_BASH_PATH")
+        if not git_bash:
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"Software\\GitForWindows") as key:
+                    git_bash = Path(winreg.QueryValueEx(key, "InstallPath")[0]) / "bin" / "bash.exe"
+            except OSError:
+                self.skipTest("requires Git Bash")
+        with tempfile.TemporaryDirectory(prefix="ttf project ") as tmp:
+            root = Path(tmp)
+            skill = root / ".claude/skills/traced-template-fill"
+            skill.mkdir(parents=True)
+            for filename in ("run.cmd", "run.sh"):
+                shutil.copyfile(SKILL / filename, skill / filename)
+            binding = root / ".traced-template-fill/win64"
+            shutil.copytree(embedded, binding / "runtime/python")
+            (binding / "scripts").mkdir()
+            (binding / "scripts/di.py").write_text(
+                "import json, sys; print(json.dumps(sys.argv[1:]))", encoding="ascii")
+            args = ["run", "--task", "按模板批注 摘抄"]
+            result = subprocess.run([git_bash, "./.claude/skills/traced-template-fill/run.sh", *args],
+                                    cwd=root, capture_output=True, text=True, encoding="utf-8",
+                                    errors="replace", timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(json.loads(result.stdout), args)
 
     def test_explicit_and_missing_interpreters(self):
         with tempfile.TemporaryDirectory() as tmp:
