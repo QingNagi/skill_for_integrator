@@ -30,6 +30,7 @@ from .handoff import draft_lock
 from .workflow import (ask_form, delivery_message, plan_result, planned_text, review_excerpts, review_items,
                        review_references, review_summary, timed)
 from .manual_ops import record_ops, validate_ops
+from .textargs import resolve_text_args
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PY = "python \"%s\"" % os.path.join(SKILL_DIR, "scripts", "di.py")
@@ -1022,6 +1023,7 @@ def main(argv=None):
         s.add_argument("--target", "-t", required=True, help="目标文件（要填写/整合的文档）")
         s.add_argument("--source", "-s", action="append", required=True, help="源文件，可多次；也可用分号分隔或文件夹/通配符")
         s.add_argument("--task", default="", help="用户原话（任务描述，用于识别取值规则）")
+        s.add_argument("--task-file", metavar="文件", help="从 UTF-8/UTF-16/GBK 文本文件读取用户原话，- 表示标准输入；与 --task 二选一")
         s.add_argument("--out", help="输出根目录（默认 当前工作目录/整合输出）")
         s.add_argument("--name", help="任务目录名")
         s.add_argument("--profile", help="排版规范名或 json 路径（默认=文档摘抄提示词）")
@@ -1084,6 +1086,7 @@ def main(argv=None):
     s.add_argument("--reviewer", help="提供回答的审核人署名")
     s.add_argument("--remember", action="store_true", help="把数据对应类回答记为长期规则")
     s.add_argument("--user-quote", help="用户确认本次选择的原话（来源核对、样品对应和记住规则时必填）")
+    s.add_argument("--user-quote-file", metavar="文件", help="从文本文件读取 --user-quote 的原话，- 表示标准输入")
     s.set_defaults(fn=cmd_answer)
 
     s = sp.add_parser("set", help="人工指定某单元格/段落的内容")
@@ -1124,6 +1127,7 @@ def main(argv=None):
     s.add_argument("--check", action="store_true", help="用办公软件打开校验")
     s.add_argument("--discard-edits", action="store_true", help="丢弃上一版草稿里的人工修改和人工批注，纯按新规划生成")
     s.add_argument("--user-quote", help="用户同意按推荐出草稿或丢弃人工修改的原话")
+    s.add_argument("--user-quote-file", metavar="文件", help="从文本文件读取 --user-quote 的原话，- 表示标准输入")
     s.add_argument("--raw-snapshot", action="store_true", help="源文件快照保留原样（默认净化：去掉原批注、作者、修订、隐藏文字、customXml、外部链接）")
     s.set_defaults(fn=cmd_draft)
 
@@ -1145,6 +1149,7 @@ def main(argv=None):
     s.add_argument("--template-comments", choices=["keep", "drop"], default="ask", help="模板原有批注的去留")
     s.add_argument("--accept-unverified", action="store_true", help="明知有“本批未核”项仍要定稿（登记到 终稿遗留项.md）")
     s.add_argument("--user-quote", help="用户同意带着未核项定稿的原话")
+    s.add_argument("--user-quote-file", metavar="文件", help="从文本文件读取 --user-quote 的原话，- 表示标准输入")
     s.set_defaults(fn=cmd_final)
 
     s = sp.add_parser("status", help="查看任务状态")
@@ -1178,10 +1183,12 @@ def main(argv=None):
     s.add_argument("--sources", help="init：公共源文件，分号分隔")
     s.add_argument("--pair", help="init：按目标名配对的源文件，如 \"数据/{stem}.xlsx\"")
     s.add_argument("--task")
+    s.add_argument("--task-file", metavar="文件", help="从文本文件读取 --task 的用户原话，- 表示标准输入")
     s.add_argument("--format")
     s.add_argument("--out")
     s.add_argument("--defaults", action="store_true")
     s.add_argument("--user-quote", help="用户确认本次批量选择的原话（记入每个受影响的任务）")
+    s.add_argument("--user-quote-file", metavar="文件", help="从文本文件读取 --user-quote 的原话，- 表示标准输入")
     s.add_argument("--template-comments", choices=["keep", "drop"], default="ask", help="批量定稿时模板原有批注的去留")
     s.add_argument("--reviewer-comments", choices=["ask", "drop", "keep"], default="ask")
     s.add_argument("--jobs", type=int, default=1, help="batch draft 同时处理的独立任务数，默认 1")
@@ -1201,6 +1208,7 @@ def main(argv=None):
         return 1
     machine = getattr(a, "json", False)
     try:
+        resolve_text_args(a)
         if machine:
             with open(os.devnull, "w", encoding="utf-8") as sink, contextlib.redirect_stdout(sink):
                 result = a.fn(a)
