@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-from .common import DIError, file_sha1
+from .common import DIError, extended_path, file_sha1
 from .child_process import program_directories, run_child
 
 WORD_FMT = {"docx": 16, "doc": 0, "pdf": 17, "rtf": 6, "txt": 7, "html": 10}
@@ -190,8 +190,6 @@ def _com_batch(progid, kind, pairs):
 
 @contextmanager
 def _lo_workspace(parent):
-    from ._bootstrap import _long
-
     work = Path(tempfile.mkdtemp(prefix="di_lo_", dir=str(parent)))
     try:
         yield str(work)
@@ -199,7 +197,7 @@ def _lo_workspace(parent):
         # LibreOffice creates deep language-extension directories even for a one-page PDF.
         # Cleanup errors must not cause a successfully published file to be converted again.
         try:
-            shutil.rmtree(_long(work))
+            shutil.rmtree(extended_path(work))
         except OSError as exc:
             print("LibreOffice 临时目录未能清理：%s（%s）" % (work, exc), file=sys.stderr)
 
@@ -330,14 +328,101 @@ def _com_workbook(src):
         return False
 
 
+def _needs_short_office_path(path):
+    # Word rejects filenames above 255 units. Leave room for control files too.
+    value = os.path.abspath(path)
+    return value.startswith("\\\\?\\") or len(value.encode("utf-16-le", "surrogatepass")) // 2 > 230
+
+
+def _short_office_workspace():
+    from .word_converter import local_windows_path
+
+    candidates = []
+    if local := os.environ.get("LOCALAPPDATA"):
+        candidates.append(os.path.join(local, "Temp"))
+    error = "临时目录路径过长或不在本地固定磁盘"
+    try:
+        candidates.append(tempfile.gettempdir())
+    except OSError as exc:
+        error = str(exc)
+    for candidate in dict.fromkeys(candidates):
+        try:
+            root = local_windows_path(candidate)
+            if root and not _needs_short_office_path(root / "di_stage_00000000" / "di_job_00000000" / "result.txt"):
+                return tempfile.TemporaryDirectory(prefix="di_stage_", dir=str(root))
+        except OSError as exc:
+            error = str(exc)
+    raise OSError(error)
+
+
+def _stage_office_input(src, staged):
+    """Copy a local file and its NTFS streams so Office retains its origin marker."""
+    import ctypes as ct
+    from ctypes import wintypes as wt
+    from .word_converter import local_windows_path
+
+    source = local_windows_path(src)
+    if source is None:
+        raise OSError("超长输入来自网络或系统附件缓存，请在 Office 中打开并另存到较短的路径")
+    copy = ct.WinDLL("kernel32", use_last_error=True).CopyFileW
+    copy.argtypes = (wt.LPCWSTR, wt.LPCWSTR, wt.BOOL)
+    copy.restype = wt.BOOL
+    if not copy(str(extended_path(source)), str(staged), True):
+        raise ct.WinError(ct.get_last_error())
+
+
+def _publish_office_output(staged, dst):
+    destination = extended_path(dst)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if not staged.is_file() or not staged.stat().st_size:
+        raise OSError("办公软件未生成有效输出")
+    # A sibling temporary file also makes publication atomic across different drive letters.
+    with tempfile.TemporaryDirectory(prefix="di_out_", dir=str(destination.parent)) as work:
+        sibling = Path(work) / "finished"
+        shutil.copyfile(staged, sibling)
+        os.replace(sibling, destination)
+
+
 def convert_many(items):
     """items: [(src, dst, fmt_ext)] -> {dst: 错误信息或None}。同类文件在一个办公软件进程内批量完成。"""
+    results, prepared, staged = {}, [], {}
+    workspace = None
+    with ExitStack() as cleanup:
+        for index, (src, dst, fmt) in enumerate(items):
+            if not (isinstance(fmt, str) and fmt.isascii() and fmt.isalnum()):
+                results[dst] = "输出格式必须是文件扩展名"
+                continue
+            stage_input = os.name == "nt" and _needs_short_office_path(src)
+            if not stage_input and (os.name != "nt" or not _needs_short_office_path(dst)):
+                prepared.append((src, dst, fmt))
+                continue
+            try:
+                if workspace is None:
+                    workspace = Path(cleanup.enter_context(_short_office_workspace()))
+                if stage_input:
+                    short_src = workspace / ("in_%d%s" % (index, Path(src).suffix))
+                    _stage_office_input(src, short_src)
+                    src = short_src
+                short_dst = workspace / ("out_%d.%s" % (index, fmt))
+                prepared.append((src, short_dst, fmt))
+                staged[short_dst] = dst
+            except OSError as exc:
+                results[dst] = "无法为办公软件准备短路径：%s" % exc
+        for output, failure in _convert_prepared(prepared).items():
+            dst = staged.get(output, output)
+            if output in staged and failure is None:
+                try:
+                    _publish_office_output(output, dst)
+                except OSError as exc:
+                    failure = "无法写入转换结果：%s" % exc
+            results[dst] = failure
+    return results
+
+
+def _convert_prepared(items):
     results = {}
     groups = {"word": [], "excel": []}
     for src, dst, fmt in items:
-        if not (isinstance(fmt, str) and fmt.isascii() and fmt.isalnum()):
-            results[dst] = "输出格式必须是文件扩展名"
-            continue
         try:
             os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
         except OSError as exc:
@@ -410,12 +495,11 @@ def convert(src, fmt, dst=None, cache_dir=None):
             dst = os.path.join(cache_dir, "%s_%s.%s" % (base, file_sha1(src, 10), fmt))
         else:
             dst = os.path.join(tempfile.mkdtemp(prefix="di_cv_"), base + "." + fmt)
-    if os.path.exists(dst) and cache_dir:
+    if cache_dir and extended_path(dst).exists():
         return dst
-    os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
     res = convert_many([(src, dst, fmt)])
     err = res.get(dst)
-    if err or not os.path.exists(dst):
+    if err or not extended_path(dst).exists():
         raise DIError("转换失败：%s -> %s：%s" % (os.path.basename(src), fmt, err))
     return dst
 

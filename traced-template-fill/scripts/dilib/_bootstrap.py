@@ -17,6 +17,7 @@ import zipfile
 from pathlib import Path
 
 from .child_process import tesseract_path
+from .common import extended_path as _long
 
 _ROOT = Path(__file__).resolve().parents[2]
 _VENDOR = _ROOT / "vendor"
@@ -73,14 +74,6 @@ def platform_tag():
     if sys.platform.startswith("linux") and arch in ("x86_64", "aarch64"):
         return "manylinux_" + arch
     return None
-
-
-def _long(path):
-    """The embedded Windows runtime also works with long paths on unmanaged PCs."""
-    path = os.path.abspath(path)
-    if os.name == "nt" and not path.startswith("\\\\?\\"):
-        path = "\\\\?\\UNC\\" + path[2:] if path.startswith("\\\\") else "\\\\?\\" + path
-    return Path(path)
 
 
 def _link(info):

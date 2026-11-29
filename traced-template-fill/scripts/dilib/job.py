@@ -22,7 +22,7 @@ import re
 import zipfile
 
 from . import __version__
-from .common import DIError, ReviewBlocked, TOOL_AUTHOR, cache_hasher, ensure_dir, file_sha1, read_json, safe_name, write_json
+from .common import DIError, ReviewBlocked, TOOL_AUTHOR, cache_hasher, ensure_dir, extended_path, file_sha1, read_json, safe_name, write_json
 from .content import Model, load_model
 
 DOC_TYPES = {".docx", ".doc", ".docm", ".wps", ".rtf", ".odt", ".xlsx", ".xlsm", ".xls", ".et", ".csv", ".tsv", ".md",
@@ -46,21 +46,22 @@ class Job:
     def create(cls, target, sources, task="", out_root=None, name=None, profile=None, formats=None, test_rules=None,
                handoff_batch=None):
         target = os.path.abspath(target)
-        if not os.path.isfile(target):
+        if not extended_path(target).is_file():
             raise DIError("请指定存在的目标文件：%s" % target)
         srcs = {}
         for s in sources:
-            paths = [s] if os.path.exists(s) else sorted(glob.glob(s))
+            paths = [s] if extended_path(s).exists() else sorted(glob.glob(s))
             if not paths:
                 raise DIError("找不到匹配的源文件：%s" % s)
             for p in paths:
                 p = os.path.abspath(p)
-                if not os.path.exists(p):
+                storage = extended_path(p)
+                if not storage.exists():
                     raise DIError("源文件不存在：%s" % p)
-                if os.path.isdir(p):
-                    for f in sorted(os.listdir(p)):
+                if storage.is_dir():
+                    for f in sorted(os.listdir(storage)):
                         fp = os.path.join(p, f)
-                        if os.path.isfile(fp) and os.path.splitext(f)[1].lower() in DOC_TYPES and not f.startswith("~$"):
+                        if os.path.splitext(f)[1].lower() in DOC_TYPES and not f.startswith("~$") and extended_path(fp).is_file():
                             srcs.setdefault(os.path.normcase(fp), fp)
                 elif not os.path.basename(p).startswith("~$"):
                     srcs.setdefault(os.path.normcase(p), p)

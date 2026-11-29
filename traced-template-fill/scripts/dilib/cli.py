@@ -18,7 +18,7 @@ from . import office
 from . import evidence
 from . import preferences
 from .cleanup import cmd_clean
-from .common import DIError, TOOL_AUTHOR, ensure_dir, out, read_json, setup_console, short, write_json
+from .common import DIError, TOOL_AUTHOR, ensure_dir, extended_path, out, read_json, setup_console, short, write_json
 from .content import outline, parse_ref
 from .source_queries import cmd_figure, cmd_outline, cmd_search, cmd_show
 from .decisions import (VALUE_QUESTIONS, answer_binding, protected_question, record_decision, require_quote,
@@ -894,11 +894,13 @@ def cmd_profile(a):
 def cmd_convert(a):
     dst = a.out
     if not dst:
-        if not os.path.isfile(a.file) or a.fmt not in office.WORD_FMT.keys() | office.EXCEL_FMT.keys():
+        if not extended_path(a.file).is_file() or a.fmt not in office.WORD_FMT.keys() | office.EXCEL_FMT.keys():
             raise DIError("请指定存在的文件和支持的输出格式")
-        root = ensure_dir(os.path.abspath("整合输出"))
-        folder = tempfile.mkdtemp(prefix="转换_", dir=root)
-        dst = os.path.join(folder, os.path.splitext(os.path.basename(a.file))[0] + "." + a.fmt)
+        root = os.path.abspath("整合输出")
+        storage = extended_path(root)
+        storage.mkdir(parents=True, exist_ok=True)
+        folder = os.path.basename(tempfile.mkdtemp(prefix="转换_", dir=storage))
+        dst = os.path.join(root, folder, os.path.splitext(os.path.basename(a.file))[0] + "." + a.fmt)
     dst = office.convert(a.file, a.fmt, dst=dst)
     out("已转换：%s" % dst)
 

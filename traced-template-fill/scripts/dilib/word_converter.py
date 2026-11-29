@@ -9,7 +9,7 @@ from xml.etree.ElementTree import ParseError
 import zipfile
 
 from .child_process import run_child
-from .common import DIError
+from .common import DIError, extended_path
 from .ooxml import w
 from .ooxml import validate_package_limits
 from .safe_xml import parse_xml
@@ -98,18 +98,27 @@ def _standard_word_binary(source):
     return False
 
 
+def local_windows_path(src):
+    """Keep network shares and Office's attachment/Internet caches in their original trust context."""
+    from ctypes import windll
+    resolved = str(extended_path(src).resolve(strict=True))
+    if resolved.startswith("\\\\?\\"):
+        resolved = resolved[4:]
+    path = Path(resolved)
+    unsafe = {'content.outlook', 'content.ie5', 'inetcache', 'temporary internet files'}
+    if (path.is_absolute() and len(path.drive) == 2 and windll.kernel32.GetDriveTypeW(path.anchor) == 3
+            and not unsafe.intersection(p.casefold() for p in path.parts)):
+        return path
+    return None
+
+
 def eligible_word_2010_doc(src):
     from .environment import _progid_ver
     if os.name != 'nt' or _progid_ver('Word.Application') != 14:
         return False
-    from ctypes import windll
     try:
-        path = Path(src).resolve(strict=True)
-        if windll.kernel32.GetDriveTypeW(path.anchor) != 3:
-            return False
-        # Windows uses these directories for cached Internet content and Outlook attachments.
-        unsafe = {'content.outlook', 'content.ie5', 'inetcache', 'temporary internet files'}
-        return not unsafe.intersection(p.casefold() for p in path.parts) and _standard_word_binary(path)
+        path = local_windows_path(src)
+        return path is not None and _standard_word_binary(extended_path(path))
     except (OSError, ValueError):
         return False
 

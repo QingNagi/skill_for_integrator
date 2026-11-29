@@ -8,7 +8,7 @@ import os
 import re
 import zipfile
 
-from .common import bigrams, out, token_scores
+from .common import bigrams, extended_path, out, token_scores
 from .job import DOC_TYPES
 
 
@@ -16,7 +16,7 @@ def split_paths(value):
     """An existing literal path wins over the legacy semicolon list syntax."""
     if not value or not value.strip():
         return []
-    if (';' not in value and '"' not in value) or os.path.exists(value):
+    if (';' not in value and '"' not in value) or extended_path(value).exists():
         return [value]
     return [p for p in next(csv.reader(StringIO(value, newline=""), delimiter=";")) if p.strip()]
 
@@ -28,7 +28,7 @@ def join_paths(paths):
 
 
 def expand_pattern(pattern):
-    return [pattern] if os.path.isfile(pattern) else glob.glob(pattern)
+    return [pattern] if extended_path(pattern).is_file() else glob.glob(pattern)
 
 
 VERSION_MARKS = re.compile(r"(?i)(?<![A-Za-z])(?:v|ver|rev)[ ._-]?\d+(?:\.\d+)*|[（(][^（）()]{0,16}(?:版|修订|变更|备案)[^（）()]{0,16}[）)]"

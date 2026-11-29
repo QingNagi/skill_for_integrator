@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import sys
 import time
@@ -195,9 +196,17 @@ def cache_hasher():
     return hashlib.new("sha1", usedforsecurity=False)
 
 
+def extended_path(path):
+    """Use Win32 Unicode file APIs for long filesystem paths."""
+    path = os.path.abspath(path)
+    if os.name == "nt" and not path.startswith("\\\\?\\"):
+        path = "\\\\?\\UNC\\" + path[2:] if path.startswith("\\\\") else "\\\\?\\" + path
+    return Path(path)
+
+
 def file_sha1(path, n=16):
     h = cache_hasher()
-    with open(path, "rb") as f:
+    with extended_path(path).open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()[:n]

@@ -9,7 +9,7 @@ import os
 import re
 
 from . import office
-from .common import TEXT_DECODER_VERSION, DIError, bigrams, contains_score, ensure_dir, file_sha1, read_json, short, write_json
+from .common import TEXT_DECODER_VERSION, DIError, bigrams, contains_score, ensure_dir, extended_path, file_sha1, read_json, short, write_json
 
 MODEL_VERSION = 15
 DOC_EXT = {".docx", ".docm", ".dotx"}
@@ -39,7 +39,7 @@ def work_copy(path, cache_dir):
 
 def load_model(path, cache_dir):
     """读取任意支持的文件 -> 内容模型（按内容哈希缓存）。"""
-    if not os.path.exists(path):
+    if not extended_path(path).exists():
         raise DIError("文件不存在：%s" % path)
     sha = file_sha1(path)
     # Equal bytes in two directories can have different relative image links and provenance.
