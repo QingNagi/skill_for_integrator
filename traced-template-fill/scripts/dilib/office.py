@@ -334,6 +334,11 @@ def _needs_short_office_path(path):
     return value.startswith("\\\\?\\") or len(value.encode("utf-16-le", "surrogatepass")) // 2 > 230
 
 
+def _needs_short_office_output(dst):
+    profile = Path(dst).parent / "di_lo_00000000/profile/user/registrymodifications.xcu"
+    return _needs_short_office_path(dst) or _needs_short_office_path(profile)
+
+
 def _short_office_workspace():
     from .word_converter import local_windows_path
 
@@ -348,7 +353,7 @@ def _short_office_workspace():
     for candidate in dict.fromkeys(candidates):
         try:
             root = local_windows_path(candidate)
-            if root and not _needs_short_office_path(root / "di_stage_00000000" / "di_job_00000000" / "result.txt"):
+            if root and not _needs_short_office_output(root / "di_stage_00000000/out_0.docx"):
                 return tempfile.TemporaryDirectory(prefix="di_stage_", dir=str(root))
         except OSError as exc:
             error = str(exc)
@@ -393,7 +398,7 @@ def convert_many(items):
                 results[dst] = "输出格式必须是文件扩展名"
                 continue
             stage_input = os.name == "nt" and _needs_short_office_path(src)
-            if not stage_input and (os.name != "nt" or not _needs_short_office_path(dst)):
+            if not stage_input and (os.name != "nt" or not _needs_short_office_output(dst)):
                 prepared.append((src, dst, fmt))
                 continue
             try:

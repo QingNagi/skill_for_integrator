@@ -66,6 +66,24 @@ class OfficeLongPathTests(unittest.TestCase):
             self.assertEqual(office.convert_many([(src, dst, "docx")]), {dst: "conversion failed"})
         self.assertEqual(_long(dst).read_bytes(), b"previous")
 
+    def test_output_staging_leaves_room_for_libreoffice_profile(self):
+        src = self.root / "原件.doc"
+        src.write_bytes(b"original")
+        parent = self.root
+        while len(str(parent / "结果.docx")) < 214:
+            parent /= "长" * min(50, 214 - len(str(parent / "结果.docx")))
+        dst = parent / "结果.docx"
+
+        def convert(_soffice, input_path, _fmt, output_path):
+            self.assertEqual(input_path, src)
+            self.assertNotEqual(Path(output_path).parent, parent)
+            Path(output_path).write_bytes(b"converted")
+
+        with patch.object(office, "_engines", return_value=[("lo", "soffice")]), \
+                patch.object(office, "_lo_convert", side_effect=convert):
+            self.assertEqual(office.convert_many([(src, dst, "docx")]), {dst: None})
+        self.assertEqual(dst.read_bytes(), b"converted")
+
     def test_staged_windows_copy_preserves_internet_origin(self):
         src = self.long_dir / "标记.doc"
         _long(src).write_bytes(b"original")
