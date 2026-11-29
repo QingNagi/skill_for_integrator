@@ -6,9 +6,11 @@
 - 新增 `--task-file` 和 `--user-quote-file`，原话可经文件或标准输入传入，避开 cmd.exe 对 `%`、引号和换行的处理。
 - 扫描页 OCR 按区域并行，`DI_OCR_WORKERS` 控制并发；结果与逐个识别完全一致。`batch draft --jobs` 的子任务平分默认并发。
 - 源码模式 `run.cmd` 依次查找 `DI_PYTHON`、PATH、`py -3` 和应用商店别名，并核对版本；离线 `run.cmd` 预检 tar.exe，安装失败时说明失败的步骤。
-- 新增 `.gitattributes` 固定启动脚本的行尾；CI 从 SKILL.md 读取版本号并运行准确率套件。
+- 项目注册后的 Git Bash 入口直接调用配对解释器，保留当前目录及带空格的参数。配对安装用系统 ZIP 解包，缺少 tar.exe 时也能安装。
+- 固定启动脚本行尾和 Actions 的提交。CI 核对当前与上一版版本号，运行准确率套件，并要求独立扫描原始风险分不高于 24。
+- 本地进程边界拒绝命令字符串及 Windows 批处理文件，OCR 和批量并发仅使用固定的环境设置。
 
-**升级说明**：CSV、TSV、TXT、Markdown 来源的解析缓存会重建一次，DOCX、XLSX、PDF 缓存照常复用，已保存的回答不受影响。以前被读成乱码的 UTF-16 或 GBK 来源，重新出草稿时内容会更正，依赖它的条目按现有规则进入复核。已有工作区里的 `.cmd` 不会自动改成 CRLF：删除 `traced-template-fill/run.cmd`、`tools/offline/run.cmd`、`tools/offline/deploy-install.cmd` 后执行 `git checkout -- .`，或重新 clone。
+**升级说明**：CSV、TSV、TXT、Markdown 来源的解析缓存会重建一次，DOCX、XLSX、PDF 缓存照常复用，已保存的回答不受影响。以前被读成乱码的 UTF-16 或 GBK 来源，重新出草稿时内容会更正，依赖它的条目按现有规则进入复核。用补丁从已有工作树升级时，可在新克隆中验证 CMD 与 shell 启动脚本的行尾。
 
 ## 1.4.0 · 2026-11-29
 - 分开验证来源批次与程序段序证据，按参数读取值类型及极性。逐题绑定回答与回执，来源核对改变时重新确认关联题。

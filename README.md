@@ -6,7 +6,7 @@
 
 Windows x64、Linux x86_64 和 Linux aarch64 各有独立的运行时套装，均使用同一份技能指令。离线套装包括 Python、PDF 后端和中英文 OCR；旧版 Word/Excel 文档转换与 PDF 导出使用目标机已有的办公软件。
 
-**1.4.1 的完整套装供本地验收，公开仓库交付源码。** [1.4.0 验收记录](qa/reports/1.4.0.md) · [内网使用手册](tools/offline/README.md) · [1.3.0 综合验收](qa/reports/fourth-review/README.md)
+**1.4.1 的完整套装供本地验收，公开仓库交付源码。** [1.4.1 验收记录](qa/reports/1.4.1.md) · [内网使用手册](tools/offline/README.md) · [1.3.0 综合验收](qa/reports/fourth-review/README.md)
 
 ## 源码安装与调用
 
