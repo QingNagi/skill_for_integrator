@@ -5,11 +5,11 @@
 ```powershell
 python -B tools/ci/check_version.py
 python -B tools/build_offline_bundle.py --platform source --tag 1.4.1 --out ../release
-./qa/run-tier1.ps1 -SourceGate -ScannerDiagnostics -PreviousVersion 1.4.0 -Package ../release/traced-template-fill-1.4.1-source.zip
+./qa/run-tier1.ps1 -SourceGate -ScannerDiagnostics -MaximumRawRisk 24 -PreviousVersion 1.4.0 -Package ../release/traced-template-fill-1.4.1-source.zip
 $LASTEXITCODE
 ```
 
-工具安装在专用环境时，传入 `-Evaluator`、`-SkillSpector`、`-Gitleaks` 的绝对路径。内部接收条件为 13 项全部通过、无未完成扫描、直接扫描 complete、无活动 HIGH/CRITICAL、质量 A，且 6 个 harness 均可加载。这里使用 SkillEvaluator 1.2.1、SkillSpector 2.13.7 和 Gitleaks 8.30.1。Tier 1 的发布资格字段单独保留。NVIDIA 目录发布还需相应的 Tier 2 和 Tier 3 证据。[报告定义](https://docs.nvidia.com/skills/skillevaluator/reports)
+工具安装在专用环境时，传入 `-Evaluator`、`-SkillSpector`、`-Gitleaks` 的绝对路径。内部接收条件为 13 项全部通过、无未完成扫描、直接扫描 complete、原始 Risk Score 不高于 24、无活动 HIGH/CRITICAL、质量 A，且 6 个 harness 均可加载。这里使用 SkillEvaluator 1.2.1、SkillSpector 2.13.7 和 Gitleaks 8.30.1。Tier 1 的发布资格字段单独保留。NVIDIA 目录发布还需相应的 Tier 2 和 Tier 3 证据。[报告定义](https://docs.nvidia.com/skills/skillevaluator/reports)
 
 独立诊断始终保留全部发现。正式 Tier 1 接收仓库 qa 下有摘要固定的外部基线，`skillspector_baseline` 记录加载及抑制情况。第三轮基线是空集，因此入口核对抑制数为零。将来同意接受某条发现时，需登记两位复核人、证据、重审条件、负责人及到期日，再逐项更新基线、固定摘要和核对条件。路径适用性由上游分类器单独计算，原始分与适用分见 `skillspector_applicability`。依赖、Windows 运行时分别走供应链审核。[第三轮逐项记录](reports/third-review/security.md) · [上游基线语义](https://docs.nvidia.com/skills/skillevaluator/tier1-reference)
 

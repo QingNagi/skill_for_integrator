@@ -968,11 +968,11 @@ def cmd_batch(a):
         command = [sys.executable, "-B", "-X", "utf8", os.path.join(SKILL_DIR, "scripts", "batch_pool.py")]
         from .pdf_ocr import default_ocr_workers
         # N draft processes share the CPUs: each gets an OCR share unless DI_OCR_WORKERS is set.
-        share = {"DI_OCR_WORKERS": str(max(1, default_ocr_workers() // min(workers, len(jobs))))}
+        share = max(1, default_ocr_workers() // min(workers, len(jobs)))
         try:
             proc = run_child(command, timeout=(JOB_TIMEOUT + 10) * len(jobs) + 60, worker=True,
                              input_bytes=json.dumps(request, ensure_ascii=False).encode("utf-8"),
-                             env_defaults=share)
+                             draft_ocr_workers=share)
         except (OSError, TimeoutExpired) as exc:
             raise DIError("批量草稿调度失败：%s" % exc) from exc
         if proc.returncode:

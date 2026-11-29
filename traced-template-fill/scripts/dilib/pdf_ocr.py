@@ -236,7 +236,7 @@ def recognize_image(image, options):
     args = dict(cwd=options["tessdata"], input_bytes=data.getvalue(), timeout=120, ocr=True)
     if options.get("ocr_threads"):
         # Parallel regions: one OpenMP thread per child unless the user already set OMP_THREAD_LIMIT.
-        args["env_defaults"] = {"OMP_THREAD_LIMIT": str(options["ocr_threads"])}
+        args["parallel_ocr"] = True
     try:
         if options.get("_private_ocr_temp"):
             proc = _recognize_with_scratch(command, args, options)

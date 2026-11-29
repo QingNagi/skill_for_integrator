@@ -126,11 +126,11 @@ class ParallelScheduleTests(unittest.TestCase):
         self.parse(path, 1, record)
         self.assertEqual(seen, [1, 1, None, None])
         with patch.dict(os.environ, {"OMP_THREAD_LIMIT": "3"}):
-            env = child_process.child_environment(ocr=True, env_defaults={"OMP_THREAD_LIMIT": "1"})
+            env = child_process.child_environment(ocr=True, parallel_ocr=True)
         self.assertEqual(env["OMP_THREAD_LIMIT"], "3")
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("OMP_THREAD_LIMIT", None)
-            env = child_process.child_environment(ocr=True, env_defaults={"OMP_THREAD_LIMIT": "1"})
+            env = child_process.child_environment(ocr=True, parallel_ocr=True)
         self.assertEqual(env["OMP_THREAD_LIMIT"], "1")
 
 

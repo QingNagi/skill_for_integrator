@@ -45,13 +45,14 @@ def read_text_arg(value, option, stdin=None):
 
 def resolve_text_args(args, stdin=None):
     """Validate the pairs after parsing (so --json keeps its JSON error) and fill the inline values."""
-    given = [item for item in TEXT_ARGS if getattr(args, item[1], None) is not None]
-    from_stdin = [item[3] for item in given if getattr(args, item[1]) == STDIN]
+    options = vars(args)
+    given = [item for item in TEXT_ARGS if options.get(item[1]) is not None]
+    from_stdin = [item[3] for item in given if options[item[1]] == STDIN]
     if len(from_stdin) > 1:
         raise DIError("一条命令只能有一个参数从标准输入读取（%s）。请把其余内容写入文件。" % "、".join(from_stdin))
     for dest, file_dest, option, file_option in given:
-        if getattr(args, dest, None):
+        if options.get(dest):
             raise DIError("%s 与 %s 只能给一个。" % (option, file_option))
     for dest, file_dest, option, file_option in given:
-        setattr(args, dest, read_text_arg(getattr(args, file_dest), file_option, stdin))
+        options[dest] = read_text_arg(options[file_dest], file_option, stdin)
     return args

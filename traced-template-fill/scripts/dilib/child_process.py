@@ -33,7 +33,8 @@ def program_directories():
             yield path
 
 
-def child_environment(*, scratch=None, worker=False, ocr=False, word_converter=False, env_defaults=None):
+def child_environment(*, scratch=None, worker=False, ocr=False, word_converter=False,
+                      parallel_ocr=False, draft_ocr_workers=None):
     keys = _PLATFORM
     if word_converter:
         keys = ("SystemRoot", "WINDIR", "SystemDrive", "OS", "ComSpec", "ProgramFiles", "ProgramFiles(x86)",
@@ -48,8 +49,10 @@ def child_environment(*, scratch=None, worker=False, ocr=False, word_converter=F
         env["PATH"] = str(Path(env["SystemRoot"]) / "System32") if env.get("SystemRoot") else ""
     if scratch is not None:
         env.update(TEMP=scratch, TMP=scratch, TMPDIR=scratch)
-    for key, value in (env_defaults or {}).items():
-        env.setdefault(key, value)          # a value the user exported always wins
+    if ocr and parallel_ocr:
+        env.setdefault("OMP_THREAD_LIMIT", "1")
+    if worker and draft_ocr_workers is not None:
+        env.setdefault("DI_OCR_WORKERS", str(draft_ocr_workers))
     return env
 
 
@@ -63,11 +66,17 @@ def tesseract_path(value):
 
 
 def run_child(command, *, timeout, cwd=None, scratch=None, worker=False, ocr=False,
-              word_converter=False, input_bytes=None, env_defaults=None):
+              word_converter=False, input_bytes=None, parallel_ocr=False, draft_ocr_workers=None):
     """Run an argument vector through the restricted environment appropriate to its role."""
-    return subprocess.run(command, timeout=timeout, cwd=cwd,
+    if not isinstance(command, (list, tuple)) or not command:
+        raise ValueError("A nonempty argument vector is required")
+    # Windows can implicitly start CMD for a batch script even with shell=False.
+    if os.name == "nt" and Path(command[0]).suffix.casefold() in {".bat", ".cmd"}:
+        raise ValueError("A native executable is required for Windows child processes")
+    return subprocess.run(command, shell=False, timeout=timeout, cwd=cwd,
                           env=child_environment(scratch=scratch, worker=worker, ocr=ocr,
-                                                word_converter=word_converter, env_defaults=env_defaults),
+                                                word_converter=word_converter, parallel_ocr=parallel_ocr,
+                                                draft_ocr_workers=draft_ocr_workers),
                           stdin=subprocess.DEVNULL if input_bytes is None else None, input=input_bytes,
                           stdout=subprocess.DEVNULL if word_converter else subprocess.PIPE,
                           stderr=subprocess.DEVNULL if word_converter else subprocess.PIPE,

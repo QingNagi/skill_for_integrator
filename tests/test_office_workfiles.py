@@ -54,6 +54,21 @@ class WordWorkfileTests(unittest.TestCase):
                 self.assertNotIn("DI_PRIVATE_NOTE", env)
                 self.assertEqual((env["LANG"], env["XDG_RUNTIME_DIR"]), ("zh_CN.UTF-8", root))
 
+    def test_child_boundary_rejects_shell_command_text(self):
+        from dilib.child_process import run_child
+        with patch.object(office.subprocess, "run") as launch:
+            with self.assertRaisesRegex(ValueError, "argument vector"):
+                run_child("converter document.docx", timeout=1)
+            launch.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "Windows dispatches batch files through CMD")
+    def test_child_boundary_rejects_implicit_windows_shells(self):
+        from dilib.child_process import run_child
+        with patch.object(office.subprocess, "run") as launch:
+            with self.assertRaisesRegex(ValueError, "native executable"):
+                run_child([r"C:\Test\converter.cmd", "document.docx"], timeout=1)
+            launch.assert_not_called()
+
     def test_convert_rejects_format_options_before_launch(self):
         with tempfile.TemporaryDirectory() as root, patch.object(office, "_engines") as engines:
             dst = Path(root) / "result.pdf"
