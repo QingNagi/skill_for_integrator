@@ -10,14 +10,14 @@ Windows x64、Linux x86_64 和 Linux aarch64 各有独立的运行时套装，�
 
 ## 源码安装与调用
 
-维护者可以直接运行仓库内的 [traced-template-fill](traced-template-fill)。正式安装时，将同版技能 ZIP、平台运行时、安装脚本、deploy.py 及 SHA256SUMS 清单放在同一目录并核验摘要。Windows 运行 `.\install.ps1 -ProjectRoot <项目>`，Linux 运行 `sh install.sh --project-root <项目>`。安装器备份选定范围内的旧副本，在两个宿主间共享同一份技能，并从实际入口运行 `doctor`。[安装与迁移](tools/offline/README.md)
+维护者可以直接运行仓库内的 [traced-template-fill](traced-template-fill)。正式安装时，将同版技能 ZIP、平台运行时、安装脚本、deploy.py 及 SHA256SUMS 清单放在同一目录并核验摘要。Windows 运行 `.\install.ps1 -ProjectRoot <项目>`，PowerShell 不允许运行脚本时可在 cmd 或资源管理器里用 `install.cmd -ProjectRoot <项目>`；Linux 运行 `sh install.sh --project-root <项目>`。安装器备份选定范围内的旧副本，在两个宿主间共享同一份技能，并从实际入口运行 `doctor`。[安装与迁移](tools/offline/README.md)
 
 | 使用环境 | 项目内位置 | 调用示例 |
 |---|---|---|
 | Claude Code | `.claude/skills/traced-template-fill/SKILL.md` | `/traced-template-fill 按报告里的批注摘入任务书的进度要求，先出草稿` |
 | Codex | `.agents/skills/traced-template-fill/SKILL.md` | `$traced-template-fill 把规范和测试表填进这份验证记录` |
 
-需要用户级安装时，改用 `-User` 或 `--user`。项目级安装会打印检测到的全局条目位置。技能支持自然语言触发。没有技能加载器时，可在技能目录直接执行 `python scripts/di.py --help`。[命令参考](traced-template-fill/references/commands.md)
+需要调整别名、段序、排版或提问规则时，先看[自行调整技能能力](tools/offline/README.md#自行调整技能能力)：多数调整不必改技能文件。需要用户级安装时，改用 `-User` 或 `--user`。项目级安装会打印检测到的全局条目位置。技能支持自然语言触发。没有技能加载器时，可在技能目录直接执行 `python scripts/di.py --help`。[命令参考](traced-template-fill/references/commands.md)
 
 ## 提交一个任务
 
@@ -79,7 +79,7 @@ python tools/build_linux_agent_kit.py --arch all --fetch-inputs --from-dir ../bu
 python tools/build_linux_agent_kit.py --arch all --runtime-only --from-dir ../build-inputs --out ../release
 ```
 
-以上是 Windows 构建机的三平台交叉编译示例。正式安装使用交付目录中的 install.ps1 或 install.sh，在选定项目配置宿主入口和用户数据目录内的运行时。完整套装用于本地验收。已备齐原件、Tesseract 和 wheel 后，可离线执行 `python -B tools/build_offline_bundle.py --platform release --tag 1.3.0 --from-dir ../build-inputs --out ../release`，一次生成八件、两个平台的安装脚本、共用安装程序及摘要清单。[构建输入、原件摘要与工具链](traced-template-fill/vendor/README.md)
+以上是 Windows 构建机的三平台交叉编译示例。正式安装使用交付目录中的 install.ps1 或 install.sh，在选定项目配置宿主入口和用户数据目录内的运行时。完整套装用于本地验收。已备齐原件、Tesseract 和 wheel 后，可离线执行 `python -B tools/build_offline_bundle.py --platform release --tag 1.4.0 --from-dir ../build-inputs --out ../release`，一次生成八件、两个平台的安装脚本、共用安装程序及摘要清单。[构建输入、原件摘要与工具链](traced-template-fill/vendor/README.md)
 
 同一份 Markdown 手册随完整包交付。对独立技能 ZIP 运行官方 Tier 1。依赖和运行时另外核对原件、许可、SBOM、漏洞记录及解包后的病毒扫描。完整套装供本地验收。SHA-256 用于核对收到的字节；部署方通过可信渠道取得摘要或签名后再核验。[第三方组件和许可](traced-template-fill/THIRD_PARTY_NOTICES.md) · [评审入口与证据](qa/README.md)
 

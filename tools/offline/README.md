@@ -20,6 +20,8 @@
 sh /交接/install.sh --project-root /工作/验证项目
 ~~~
 
+Windows 的执行策略不允许运行 `.ps1` 时，在交付目录的 cmd 窗口运行 `install.cmd -ProjectRoot D:\验证项目`。它只为这一次调用放行 `install.ps1`，摘要核对照常进行；`install.cmd` 本身也列在 SHA256SUMS 中。
+
 两个命令都指定已有项目目录。需要当前账号的所有项目共用时，使用 `-User` 或 `--user` 选择主目录。已有 Python 3.10+ 且只需源码能力时加 `-SourceOnly` 或 `--source-only`。双包安装可在没有系统 Python 的机器上从已校验的运行时提取解释器。
 
 源码安装在 `.agents/skills/traced-template-fill`。`.claude/skills/traced-template-fill` 是 Windows 目录联接或 Linux 相对符号链接。技能目录中的每个文件均与源码 ZIP 比对。运行时存放在用户数据目录或 `DI_RUNTIME_DIR`，项目的 `.traced-template-fill/` 保存运行时入口与备份。安装器最后从宿主入口执行 `doctor`。
@@ -169,6 +171,63 @@ traced-template-fill/
       config/rules/     内置字段别名与规则默认值
   references/          命令参考、规则及示例
 ```
+
+## 自行调整技能能力
+
+先确定要改哪一层。多数调整不需要改技能文件，也不需要重新构建。
+
+| 想调整的内容 | 改哪里 | 需要重建吗 |
+|---|---|---|
+| 某个产品的标签别名、段序、工况名、列类型、极性、单参数精度 | 任务级规则文件：`run`/`new` 加 `--test-rules 规则.json`，批量用 `batch new --test-rules` | 不需要 |
+| 让以后的任务把某个数据对应作为推荐项 | `answer 任务 Q4=2 --remember --user-quote "用户原话"`，写入项目 `.doc-integrator/learned.json` | 不需要 |
+| 摘抄的字体、字号、行距、图表编号 | `DI profile --text "正文仿宋三号……" --save 公文`，任务中加 `--profile 公文` | 不需要 |
+| 默认别名表和测试规则、识别词表、提问与判断规则、Agent 操作步骤 | 技能源码：`config/rules/*.json`、`scripts/dilib/*.py`、`SKILL.md`、`references/` | 需要 |
+
+### 不改技能文件的调整
+
+规则文件只能使用下列字段，写错字段名会被拒绝。示例：
+
+~~~json
+{
+  "product": "VX8551",
+  "program_version": "B217",
+  "aliases": {"IDD": {"symbol": "ICC", "evidence": "VX8551 测试程序 B217 别名表"}},
+  "segment_order": {"TUP_TDN_AUX": ["TUP", "TDN"]},
+  "condition_names": {"Vnorm": ["中间电压", "标称电压"]},
+  "column_types": {"VREF": "measurement"},
+  "polarity": {"VOS": "signed"},
+  "symbol_formats": {"VREF": {"decimals": 4}}
+}
+~~~
+
+- `aliases` 每项必须写 `symbol` 和 `evidence`（依据出处）。`segment_order` 的键是去掉条件后缀的标签。`column_types` 取 `measurement` 或 `judgment`，`polarity` 取 `signed` 或 `absolute`。
+- 规则文件在建任务时复制进任务。之后改文件不影响已建任务；需要生效时重新建任务。规则变化后，已登记的回答会按新规则重新核对。
+- `--remember` 只记数据对应类回答，以后只作推荐项，每次仍要确认。项目规则在 `.doc-integrator/`，不随技能升级覆盖。
+
+### 修改技能本身
+
+1. **在源码副本上改。** 取得与当前部署同版本的仓库，在副本里修改。不要直接改项目里已安装的技能目录：配对运行时在首次部署时按 SHA-256 复制了一份技能文件（`runtime/skill-files.json`），实际执行的是那份副本，直接修改不会生效；重新部署时还会报 “Skill differs from the approved runtime pair”。
+2. **常见修改位置。**
+   - 默认别名：`traced-template-fill/config/rules/aliases.json`，键是测试标签中的词，值是记录中的参数符号。
+   - 默认测试规则：`config/rules/test-data.json`，含条件后缀、条件名称、修约方式等。修改后把其中的 `version` 加一。
+   - 识别文件类型的词：`scripts/dilib/planner.py` 的 `DOC_WORDS`，例如“规程”“技术条件”。
+   - 照抄委托原话时哪些说法算答复：`scripts/dilib/decisions.py` 顶部的 `SEGMENT_TOPIC`、`UNIT_FINDING`、`CONDITION_FINDING` 等。建议答案的识别规则在 `scripts/dilib/suggestions.py`。
+   - Agent 的操作步骤和返回值处理：`SKILL.md`，详细说明在 `references/`。
+   - 新增 Python 文件时，同时登记到 `tools/skill-files.txt`，否则构建会失败。
+3. **自测。** 在仓库根目录运行 `python -B qa/run_tests.py`。再生成盲测题并与改前版本对比：
+
+   ~~~sh
+   python qa/blind_variants.py generate 题目 答案 --seed 20261128 --cases 2
+   python qa/replay_case.py 题目 答案 --tree ../改前仓库 --tree . --out 复验结果.json
+   ~~~
+
+   结果列出每道题的提交次数、退回次数、首轮问题和判分；错填必须为 0。有 Claude Code 环境时再用 `qa/run_blind_variants.py` 跑真实模型。
+4. **改版本号。** 同时修改 `SKILL.md` 的 `metadata.version` 和 `scripts/dilib/__init__.py` 的 `__version__`，例如 `1.4.0-本单位.1`，并在 CHANGELOG 记录改动。
+5. **安装。**
+   - 只处理 DOCX/XLSX 和带文字层的 PDF，且目标机有 Python 3.10+：把修改后的 `traced-template-fill/` 整个目录放到项目的 `.claude/skills/`（Codex 为 `.agents/skills/`）。该项目以前装过配对运行时的，先把旧技能目录和项目下的 `.traced-template-fill/` 移到备份位置，否则启动器仍会用运行时里的旧副本。
+   - 需要 OCR 等完整运行时：按仓库 README“源码、精简包和离线套装”一节，用同一个版本号重新构建技能 ZIP、平台运行时和安装脚本，再用 `install.cmd`、`install.ps1` 或 `install.sh` 安装。新运行时会登记修改后技能文件的摘要。
+6. **回退。** 安装器把旧版整目录备份在 `.traced-template-fill/backups/<时间与编号>/`。源码方式请自行保留旧目录。把备份目录放回原位置，重新开启会话即可。用 git 管理时，`git revert` 对应提交后重新构建。
+7. **评审。** 自定义版本是新的软件包，按单位要求重新做安全评审和 Tier 1 门禁，记录改动人和改动原因。
 
 ## 常见问题
 

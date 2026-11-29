@@ -5,7 +5,7 @@ compatibility: "Claude Code、Codex 及可执行本地命令的 Agent。源码�
 allowed-tools: ""
 metadata:
   author: QingNagi
-  version: "1.3.0"
+  version: "1.4.0"
   tags: "word, docx, template-filling, source-tracing, verification-records, ocr"
 ---
 
@@ -24,21 +24,21 @@ metadata:
 ## Instructions · 从接件到交付
 
 1. 将本次要求原样传给 `--task`，包括用户已经明确的样品、工况、精度和留空条件。单模板每个来源传一个 `-s`。多模板使用下面的批量入口。
-2. 运行 `DI run --draft --json -t 模板 -s 规范 -s 测量表 --task "用户原话"`。每份任务使用返回的 `job` 继续。
+2. 运行 `DI run --draft --json -t 模板 -s 规范 -s 测量表 --task "用户原话"`。用户给了测试程序清单时，同一条命令加 `--evidence 清单.csv`。每份任务使用返回的 `job` 继续。
 3. 只根据本次返回的 `status` 和 `next_action` 继续。下表也适用于批量任务中的每一份。
 
 | 返回结果 | 下一步 |
 |---|---|
-| `needs_answers` | 一次展示 `all_questions` 内需要用户判断的完整问题和原选项编号。四题表单可用 `questions`。用户先前明确给出且对该任务适用的答案可直接登记。尚缺证据时停下来等用户。 |
-| `draft_ready / deliver_draft` | 交付返回的草稿、审核报告和快照路径及未填、未核、未读取数量。此任务已结束。 |
+| `needs_answers` | 一次展示 `all_questions` 的全部问题和原选项编号，四题表单可用 `questions`。`question_groups` 里的子题以父题确认为前提，可与父题一起回答。`suggested_answers` 列出在用户原话中有依据的选项和依据原句，这些可用 `suggested_args`（接在 `DI` 后）一次登记；`needs_user` 的题和尚缺证据的题停下来问用户。返回含 `rejected` 时其余回答已登记，只按各题的 `missing` 补问。 |
+| `draft_ready / deliver_draft` | `task_complete` 为 true，此任务已结束。把 `message` 交给用户，其中有三个路径和已填、留空、未填、未核数量。 |
 | `draft_ready / deliver_drafts` | 整批完成。把 `message` 和 `delivery_report` 交给用户。清单已列出每份模板、草稿、报告、快照链接、实测填入及留空数、遗留原因。可以直接用这份清单答复。 |
-| `draft_ready / review_then_deliver` | 对照返回的 `review_excerpts` 中源文件的原文和警告，说明待人工核对的内容，交付三个路径。只有条目含 `error` 时才用一次 `DI show 任务目录 引用… --full` 回读该任务的缺项。 |
+| `draft_ready / review_then_deliver` | 此任务同样已结束。`message` 与 `review_items` 已写明每处待核位置的参数、样品、源值、单位、工况和原因，直接交给用户，不再调用 `show`。只有 `review_excerpts` 的条目含 `error` 时，才用一次 `DI show 任务目录 引用… --full` 回读。 |
 | `review_existing_draft` 或 `review_evidence` | 批次复用时发现已交付文件或证据发生变化。保留现有草稿，核对返回的任务、变更文件和需要用户确认的内容。 |
 | `blocked` | 说明具体拦截原因，处理要求的原件、证据、授权或 Word 批注。 |
 | `final_ready` 或 `partial` | 只列出命令确认生成的文件，说明缺失的请求格式或遗留项。 |
 | `error` | 按返回的原因纠正路径、参数或环境，保留原任务。 |
 
-**多模板**。把各组来件写成一个 JSON 数组，每组形如 `{"target":"甲/模板.docx","sources":["甲/规范.docx","甲/测试.xlsx"]}`。路径相对清单，原有 CSV 清单也可使用。执行 `DI batch run 清单.json --task "用户原话" --draft --json`。使用返回的批量任务文件续办，例如 `DI batch answer 批量任务.json B1=2 B5=1 --user-quote "用户实际确认" --evidence 适用的清单.csv --draft --json`。按适用范围合并选择，模板同名时用 `template` 路径匹配。收到 `deliver_drafts` 就把各份结果交给用户。[批量参数](references/commands.md)
+**多模板**。把各组来件写成一个 JSON 数组，每组形如 `{"target":"甲/模板.docx","sources":["甲/规范.docx","甲/测试.xlsx"]}`。路径相对清单，原有 CSV 清单也可使用。执行 `DI batch run 清单.json --task "用户原话" --draft --json`。使用返回的批量任务文件续办，例如 `DI batch answer 批量任务.json B1=2 B5=1 --user-quote "用户实际确认" --evidence 适用的清单.csv --draft --json`。按适用范围合并选择，模板同名时用 `template` 路径匹配。批量结果同样给出 `suggested_answers` 和 `suggested_args`。各份任务行只记事实，以批量的 `next_action` 为准；收到 `deliver_drafts` 就把各份结果交给用户。[批量参数](references/commands.md)
 
 **用户本人启动出稿**。用户要求交接、独立出稿或硬性限制出稿后调用次数时，首次命令用 `DI batch run 清单.json --handoff --json --task "用户原话"`。按返回的问题收集回答，通过 `batch answer … --handoff --json` 续办。收到 `handoff_ready / handoff_to_user` 后，把 `launcher` 指向的“出稿”脚本路径交给用户，并结束对话。审核人在另一个交互窗口运行它，逐条确认屏幕上的决定。后续若有人提问，用新的一轮对话读取交付清单。
 
@@ -56,7 +56,7 @@ JSON 模式下，待答、受阻和正常完成均返回 0。读取 JSON 决定�
 
 ### 登记证据与确认
 
-- 合并本轮已有依据的选择，例如 `DI answer 任务目录 Q1=2 Q3=1 --user-quote "用户原话" --draft --json`。用户提供测试程序清单时在同一命令加 `--evidence 清单.xlsx`，后面解锁的参数可复用已绑定当前输入的证据。不同批次或不同含义的问题分别处理。
+- 合并本轮已有依据的选择，例如 `DI answer 任务目录 Q1=2 Q3=1 --user-quote "用户原话" --draft --json`。一次提交中个别题不合格时，其余照常登记。附测试程序清单时，清单已声明的标签不会按“暂不对应，留空”登记。用户提供测试程序清单时在同一命令加 `--evidence 清单.xlsx`，后面解锁的参数可复用已绑定当前输入的证据。不同批次或不同含义的问题分别处理。
 - 用户只说“请把数据填入记录”时，向用户核实型号适用性与批次。复合标签缺少段序时，请用户提供原测试程序清单。自行从表头、限值或数列推算的段序只能列为待核。
 - 所有 `answer --user-quote` 都登记为 Agent 转述。来源、规范适用、OCR、样品对应等关键决定应使用用户的实际回答。严格模式接受审核人署名的直接 Word 回复或审核人亲自在交互终端运行的 `DI confirm 任务目录`。请审核人完成这一步。
 - `draft --defaults`、`draft --discard-edits`、`answer --remember`、`final --accept-unverified` 均需用户明确授权该操作，并原样填写 `--user-quote`。保留待核内容时写清接受范围。
