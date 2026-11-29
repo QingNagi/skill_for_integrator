@@ -222,7 +222,7 @@ traced-template-fill/
    ~~~
 
    结果列出每道题的提交次数、退回次数、首轮问题和判分；错填必须为 0。有 Claude Code 环境时再用 `qa/run_blind_variants.py` 跑真实模型。
-4. **改版本号。** 同时修改 `SKILL.md` 的 `metadata.version` 和 `scripts/dilib/__init__.py` 的 `__version__`，例如 `1.4.0-本单位.1`，并在 CHANGELOG 记录改动。
+4. **改版本号。** 同时修改 `SKILL.md` 的 `metadata.version` 和 `scripts/dilib/__init__.py` 的 `__version__`，例如 `1.4.1-本单位.1`，并在 CHANGELOG 最上方用同一版本号记录改动。仓库根目录运行 `python -B tools/ci/check_version.py` 可核对三处是否一致。
 5. **安装。**
    - 只需要源码能力且目标机有 Python 3.10+ 时，用同版源码包和安装器加 SourceOnly 参数。安装器会备份旧技能和原运行时入口，确保项目调用当前源码。PDF 文字提取需要另备相应 Python 依赖。
    - 需要 OCR 等完整运行时：按仓库 README“源码、精简包和离线套装”一节，用同一个版本号重新构建技能 ZIP、平台运行时和安装脚本，再用 `install.cmd`、`install.ps1` 或 `install.sh` 安装。新运行时会登记修改后技能文件的摘要。

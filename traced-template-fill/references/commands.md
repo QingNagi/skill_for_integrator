@@ -86,8 +86,12 @@ DI batch answer "返回的批量任务.json" B1=2 B2=2 --user-quote "审核人�
 - 旧格式与导出：自动探测 MS Office（COM）→ WPS（KWps/KET COM）→ LibreOffice（soffice）；
   可用环境变量 `DI_OFFICE=word|wps|libreoffice` 指定。
 - 控制台乱码：设置环境变量 `DI_UTF8=1` 强制 UTF-8 输出。
+- 文本来源（CSV、TSV、TXT、Markdown）按 BOM、无 BOM 的 UTF-16/32、UTF-8、GB18030 的顺序识别编码，审核报告为每个文本来源列出识别结果。都识别不了时按 Latin-1 读取并在警告中列出；证据 CSV、待核清单和批量清单不做这种降级，直接报错。
+- 源码运行的 `run.cmd` 依次尝试 `DI_PYTHON`、PATH 上 WindowsApps 以外的 `python.exe`、`py -3`、WindowsApps 下的 `python.exe`，每个候选都实际运行并要求 Python 3.10 及以上；不会选中当前目录里的 `python.exe`。
 
 关键问题的 `answer` 和批量等价操作，以及 `--defaults`、`--discard-edits`、`--accept-unverified`、`--remember` 均使用 `--user-quote "用户原话"` 记录依据。每个任务写入自己的 `decisions.jsonl`。
+
+原话也可以放在文件里传入：`new`、`run`、`batch` 用 `--task-file 文件`，`answer`、`draft`、`final`、`batch` 用 `--user-quote-file 文件`。值为 `-` 时读标准输入，一条命令最多一个参数这样用；标准输入是终端时立即报错。文件可以是 UTF-8（带或不带 BOM）、UTF-16 或 GBK；读入后换行统一为 LF 并去掉末尾换行，其余字符原样保留，因此 `--task "X"` 与内容为“X 加换行”的文件记录相同。与对应的 `--task`、`--user-quote` 同时给出，或内容为空、超过 1 MiB、含 NUL 字符时报错；`--json` 模式下错误仍以 JSON 返回。命令不会删除传入的文件。
 
 `final --require-signed` 和 `batch final --require-signed` 会核对规范适用、来源核对、样品对应、未读取内容和 OCR 原页复核等决定。项目可在工作区的 `.doc-integrator/preferences.json` 设置 `{"require_signed": true}`。普通定稿对仅由 Agent 转述的决定给出提示。严格定稿要求审核人用自己的 Word 署名在对应批注下回复“确认 N”，也可在自己的终端运行 `confirm`。Agent 请将这一步交给审核人。选项改变填写内容时，需要重新生成并审核草稿。`--accept-unverified` 仍会检查署名要求。
 
@@ -117,10 +121,13 @@ DI batch answer "返回的批量任务.json" B1=2 B2=2 --user-quote "审核人�
 | `DI_OCR_SPARSE_MIN_AREA` | 0.04 | 稀疏文本页中触发 OCR 的图像最小面积占整页的比例 |
 | `DI_OCR_MIXED_MIN_AREA` | 0.25 | 混排页正文区域内，图像触发核对的最小面积占整页的比例 |
 | `DI_OCR_BODY_MARGIN` | 0.12 | 混排页顶部、底部分别排除的页高比例（0 到 0.49） |
+| `DI_OCR_WORKERS` | 可用 CPU 数减 1，最多 4 | 同时识别的区域数（1 到 16）。1 按 1.4.0 的方式逐个识别；任何取值的识别结果和顺序都相同。并行时每个识别进程使用一个 OpenMP 线程，用户设置的 `OMP_THREAD_LIMIT` 优先 |
 
 原生文字和达到面积阈值的图像在正文区域重叠时，审核报告会登记该页供人工核查。
 
-`batch draft 清单.json --jobs 2` 可让两项独立任务同时出草稿。清单有重复任务目录时会暂停。每个子任务产生独立 JSON 结果；若需要人工核对，会给出该任务的题目。
+`batch draft 清单.json --jobs 2` 可让两项独立任务同时出草稿。清单有重复任务目录时会暂停。每个子任务产生独立 JSON 结果；若需要人工核对，会给出该任务的题目。未设置 `DI_OCR_WORKERS` 时，各子任务平分默认的 OCR 并发数。
+
+OCR 结果按区域逐个写入 `_缓存/ocr/`。命令被宿主超时中断后原样重跑，已完成的区域直接读取缓存，只识别剩余部分。
 
 `doctor --prune` 预览同一私有运行时缓存中可回收的版本。按命令提示显式应用。使用中、缺少可核验安装记录、包含本地改动以及当前和最近的一个版本均保留。
 

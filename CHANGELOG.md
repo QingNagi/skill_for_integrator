@@ -1,5 +1,15 @@
 # 版本记录
 
+## 1.4.1 · 2026-11-29
+
+- 文本来源统一识别编码：BOM（含 UTF-32）、无 BOM 的 UTF-16/32、UTF-8、GB18030，最后按 Latin-1 读取并给出警告。Excel“Unicode 文本”、GBK 编码的 Markdown 和批量清单可以正常读取；证据 CSV 和待核清单支持 UTF-16，认不出时报错。审核报告列出每个文本来源的编码。
+- 新增 `--task-file` 和 `--user-quote-file`，原话可经文件或标准输入传入，避开 cmd.exe 对 `%`、引号和换行的处理。
+- 扫描页 OCR 按区域并行，`DI_OCR_WORKERS` 控制并发；结果与逐个识别完全一致。`batch draft --jobs` 的子任务平分默认并发。
+- 源码模式 `run.cmd` 依次查找 `DI_PYTHON`、PATH、`py -3` 和应用商店别名，并核对版本；离线 `run.cmd` 预检 tar.exe，安装失败时说明失败的步骤。
+- 新增 `.gitattributes` 固定启动脚本的行尾；CI 从 SKILL.md 读取版本号并运行准确率套件。
+
+**升级说明**：CSV、TSV、TXT、Markdown 来源的解析缓存会重建一次，DOCX、XLSX、PDF 缓存照常复用，已保存的回答不受影响。以前被读成乱码的 UTF-16 或 GBK 来源，重新出草稿时内容会更正，依赖它的条目按现有规则进入复核。已有工作区里的 `.cmd` 不会自动改成 CRLF：删除 `traced-template-fill/run.cmd`、`tools/offline/run.cmd`、`tools/offline/deploy-install.cmd` 后执行 `git checkout -- .`，或重新 clone。
+
 ## 1.4.0 · 2026-11-29
 - 分开验证来源批次与程序段序证据，按参数读取值类型及极性。逐题绑定回答与回执，来源核对改变时重新确认关联题。
 - 首轮预览复用同一任务的模板分析与来源身份，保留需审核的问题。按原有 PowerShell 策略执行 Windows 安装入口。

@@ -1,11 +1,11 @@
 ---
 name: traced-template-fill
-description: "Use when filling or reviewing an existing Word template from specs, spreadsheets or scans with source comments. 用于填验证记录、批量填表、按批注摘抄规范、修改草稿和审核定稿。"
+description: "Use when filling or reviewing an existing Word template from specs, spreadsheets or scans with source comments. 用于把规范、任务书、测试表或扫描件填进已有 Word 模板：填验证记录、批量填表、按批注摘抄规范、修改草稿和审核定稿。不用于新写文档、只做格式转换或生成 Excel。"
 compatibility: "Claude Code、Codex 及可执行本地命令的 Agent。源码需 Python 3.10+。离线运行时自带 Python、中英文 OCR 和 PDF 后端。旧格式转换及 PDF 导出使用本机 Office、WPS 或 LibreOffice。"
 allowed-tools: ""
 metadata:
   author: QingNagi
-  version: "1.4.0"
+  version: "1.4.1"
   tags: "word, docx, template-filling, source-tracing, verification-records, ocr"
 ---
 
@@ -24,6 +24,8 @@ metadata:
 ## Instructions · 从接件到交付
 
 1. 将本次要求原样传给 `--task`，包括用户已经明确的样品、工况、精度和留空条件。单模板每个来源传一个 `-s`。多模板使用下面的批量入口。
+
+   **传入用户原话。** Windows 宿主（CMD、PowerShell）一律走文件：用写文件工具把原话按 UTF-8 写进工作区的 `.ttf_task.txt`、`.ttf_quote.txt` 这类纯英文文件名，再用 `--task-file`、`--user-quote-file` 传入，不在命令行里判断哪些字符危险。不要在 Windows PowerShell 5.1 里用管道传原话，中文会在进程收到之前变成问号。bash 下原话只有一行且不含双引号时可以直接写；否则用单引号定界的 here-doc 传给 `--task-file -`。用完后删除自己写的临时文件，技能不会删除传入的文件。
 2. 运行 `DI run --draft --json -t 模板 -s 规范 -s 测量表 --task "用户原话"`。用户给了测试程序清单时，同一条命令加 `--evidence 清单.csv`。每份任务使用返回的 `job` 继续。
 3. 本轮用一条 answer 登记已明确的选项、原话和清单，并带 --draft。只根据本次返回的 `status` 和 `next_action` 继续。下表也适用于批量任务中的每一份。
 
@@ -76,6 +78,7 @@ JSON 模式下，待答、受阻和正常完成均返回 0。读取 JSON 决定�
 ## Troubleshooting · 常见问题
 
 - 扫描页未读取时，运行 `DI doctor` 检查匹配平台的离线 OCR 和语言模型。转换旧文件失败时，按返回的临时路径、现有办公软件或文件占用提示处理。
+- 首次读取多页扫描件可能超过宿主的命令时限。能调整时限时先放宽；仍超时就原样重跑同一条命令，已识别的区域会从缓存直接读取，只处理剩余部分。
 - 新文件与确认时的版本不同，或决定记录损坏时，恢复正确原件、重新确认，按要求生成新草稿。
 - 核对单元格引用、批量清单和导出用法见[命令参考](references/commands.md)。取值、精度和提问见[规则说明](references/rules-and-questions.md)。手工修正见[操作说明](references/manual-operations.md)。更多任务示例见[示例](references/examples.md)。
 
