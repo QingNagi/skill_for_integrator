@@ -9,6 +9,9 @@ for %%F in ("%cache%") do set "cache=%%~fF"
 set "installed=%cache%\%digest:~0,24%"
 set "marker=.offline-payload.sha256"
 set "system=%SystemRoot%\System32"
+rem System32 is redirected in a 32-bit host; Sysnative reaches the real one there.
+set "tar=%system%\tar.exe"
+if not exist "%tar%" if exist "%SystemRoot%\Sysnative\tar.exe" set "tar=%SystemRoot%\Sysnative\tar.exe"
 "%system%\findstr.exe" /l /x /c:"%digest%" "%kit%payload.sha256" >nul || goto damaged
 
 if not exist "%installed%\%marker%" goto prepare
@@ -26,8 +29,10 @@ exit /b %errorlevel%
 
 :prepare
 if not exist "%kit%payload.zip" goto damaged
+rem The built-in bsdtar ships with Windows 10 1803 and Server 2019 or later.
+if not exist "%tar%" goto no_tar
 if not exist "%cache%\." mkdir "%cache%" 2>nul
-if not exist "%cache%\." exit /b 1
+if not exist "%cache%\." goto no_cache
 set "RANDOM="
 set /a attempts=0
 :temporary
@@ -39,18 +44,36 @@ echo Cannot create an installation staging directory in the cache. 1>&2
 exit /b 1
 :staged
 set "rc=1"
+set "step=copy"
 copy /b /y "%kit%payload.zip" "%stage%\payload.zip" >nul || goto cleanup
+set "step=hash"
 "%system%\certutil.exe" -hashfile "%stage%\payload.zip" SHA256 > "%stage%\computed.sha256" || goto cleanup
+set "step=checksum"
 "%system%\findstr.exe" /i /l /x /c:"%digest%" "%stage%\computed.sha256" >nul || goto cleanup
-"%system%\tar.exe" -xf "%stage%\payload.zip" -C "%stage%" "traced-template-fill/runtime/python" || goto cleanup
+set "step=extract"
+"%tar%" -xf "%stage%\payload.zip" -C "%stage%" "traced-template-fill/runtime/python" || goto cleanup
+set "step=install"
 "%stage%\traced-template-fill\runtime\python\python.exe" -B -X utf8 "%kit%cmd_install.py" "%stage%\payload.zip" "%installed%" "%digest%" "%kit%runtime-files.txt"
 set "rc=%errorlevel%"
 :cleanup
 rem stage is a fresh direct child of the absolute cache path.
 for %%P in ("%stage%\..") do if /i "%%~fP"=="%cache%" rd /s /q "%stage%"
 if "%rc%"=="0" goto launch
-echo Offline installation failed. Check the package checksum and the cache directory. 1>&2
+if "%step%"=="copy" echo Offline installation failed: cannot copy payload.zip into the cache. Check free space and write access to "%cache%". 1>&2
+if "%step%"=="hash" echo Offline installation failed: certutil could not compute the payload checksum. 1>&2
+if "%step%"=="checksum" echo Offline installation failed: the copied payload.zip does not match payload.sha256. Restore this version of the offline kit. 1>&2
+if "%step%"=="extract" echo Offline installation failed: tar.exe could not extract the Python runtime. Check free space and the cache path "%cache%". 1>&2
+if "%step%"=="install" echo Offline installation failed while installing the verified runtime; see the messages above. 1>&2
 exit /b %rc%
+
+:no_tar
+echo This Windows has no built-in tar.exe (Windows 10 1803 / Server 2019 or later include it). 1>&2
+echo Run install.cmd or install.ps1 from the offline kit instead; they do not need tar.exe. 1>&2
+exit /b 1
+
+:no_cache
+echo Cannot create the runtime cache directory "%cache%". Set DI_CACHE_DIR to a writable local folder. 1>&2
+exit /b 1
 
 :damaged
 echo Missing or mismatched payload. Restore this version of the offline kit. 1>&2
