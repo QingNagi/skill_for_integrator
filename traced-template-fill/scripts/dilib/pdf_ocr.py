@@ -40,6 +40,42 @@ def scan_policy():
     return settings
 
 
+MAX_OCR_WORKERS = 16
+
+
+def available_cpus():
+    """CPUs this process may use: affinity and container limits first, then the machine total."""
+    counter = getattr(os, "process_cpu_count", None)        # Python 3.13+
+    if counter:
+        return counter() or 1
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            return len(os.sched_getaffinity(0)) or 1
+        except OSError:
+            pass
+    return os.cpu_count() or 1
+
+
+def default_ocr_workers(cpus=None):
+    """One CPU stays free for the main thread, which renders the next regions; at most 4."""
+    return max(1, min(4, (available_cpus() if cpus is None else cpus) - 1))
+
+
+def ocr_workers():
+    """DI_OCR_WORKERS: 1 keeps the 1.4.0 serial schedule. Invalid values stop like other DI_OCR_* settings."""
+    from .common import DIError
+    raw = os.environ.get("DI_OCR_WORKERS", "").strip()
+    if not raw:
+        return default_ocr_workers()
+    try:
+        value = int(raw)
+        if not 1 <= value <= MAX_OCR_WORKERS:
+            raise ValueError
+    except ValueError:
+        raise DIError("DI_OCR_WORKERS 应为 1 到 %d 的整数（1 为逐个识别），当前为“%s”" % (MAX_OCR_WORKERS, raw))
+    return value
+
+
 def review_groups(block):
     groups = {key: [] for key in ("数字", "单位", "小数点", "正负号", "文字")}
     for word in block.get('numeric_warnings', []) + block.get('text_warnings', []):
@@ -198,6 +234,9 @@ def recognize_image(image, options):
                '-l', options['language'], '--dpi', str(options.get('dpi', 300)),
                '-c', 'tessedit_create_tsv=1']
     args = dict(cwd=options["tessdata"], input_bytes=data.getvalue(), timeout=120, ocr=True)
+    if options.get("ocr_threads"):
+        # Parallel regions: one OpenMP thread per child unless the user already set OMP_THREAD_LIMIT.
+        args["env_defaults"] = {"OMP_THREAD_LIMIT": str(options["ocr_threads"])}
     try:
         if options.get("_private_ocr_temp"):
             proc = _recognize_with_scratch(command, args, options)

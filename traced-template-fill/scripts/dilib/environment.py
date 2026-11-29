@@ -100,6 +100,7 @@ def environment_lines():
                 lines.append('  [降级原因] ' + note)
             oc = bs.ocr_hint(probe=True)
             lines.append('OCR 后端：[%s] %s' % ('有' if oc.get('available') else '无', oc.get('hint', '')))
+            lines.append('OCR 并发：%s（DI_OCR_WORKERS，1 为逐个识别）' % oc.get('workers', 1))
         except Exception as exc:
             lines.append('PDF/OCR 探测失败：%s' % exc)
     try:

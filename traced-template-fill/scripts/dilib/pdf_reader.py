@@ -1,5 +1,6 @@
 """Layout extraction with pdfplumber; render only requested raster regions with PDFium."""
 from bisect import bisect_right
+from collections import deque
 from contextlib import ExitStack
 import hashlib
 import math
@@ -238,7 +239,75 @@ class _Renderer:
             bitmap.close()
 
 
-def _raster_items(page, pno, options, renderer, media_dir, first_id, errors):
+class _Slot(list):
+    """Placeholder in a page's items or errors list, filled in page order once its OCR finishes."""
+
+
+def _flatten(entries):
+    return [x for entry in entries for x in (entry if isinstance(entry, _Slot) else (entry,))]
+
+
+def _place_lines(lines, items, errors, box, sx, sy, width, height, iid, media_dir):
+    """Convert recognizer lines from crop pixels to page coordinates (shared by both schedules)."""
+    if not lines:
+        errors.append('OCR 未能从扫描区域识别出文字')
+    for line in lines:
+        if media_dir:
+            x0, y0, x1, y1 = line['bbox']
+            pixels = [max(0, x0 - 4), max(0, y0 - 4), min(width, x1 + 4), min(height, y1 + 4)]
+            if pixels[0] < pixels[2] and pixels[1] < pixels[3]:
+                line['ocr_region'] = {'image': iid, 'pixels': pixels}
+        for target in [line] + line.get('words', []):
+            x0, top, x1, bottom = target['bbox']
+            target['bbox'] = _coords((box[0] + x0 / sx, box[1] + top / sy,
+                                      box[0] + x1 / sx, box[1] + bottom / sy))
+        items.append(dict(line, t='p', ocr=True))
+
+
+def _recognize_and_close(image, options, recognize):
+    """Worker thread: only the recognizer subprocess and the region cache. PDFium stays on the main thread."""
+    try:
+        return recognize_region(image, options, recognize)
+    finally:
+        image.close()
+
+
+def _finish_ocr(future, items, errors, geometry):
+    """Main thread, in page order: same success and failure results as the serial schedule."""
+    try:
+        _place_lines(future.result(), items, errors, *geometry)
+    except Exception as exc:
+        errors.append('PDF 图像/OCR 读取失败：%s' % exc)
+
+
+class _OcrPool:
+    """At most 2 x workers regions in flight, so rendered crops never pile up in memory."""
+
+    def __init__(self, workers):
+        self.workers, self.limit = workers, workers * 2
+        self.executor, self.running = None, set()
+
+    def submit(self, image, options, recognize):
+        from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+        if self.executor is None:
+            self.executor = ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix='di-ocr')
+        # Only the main thread touches this set; workers never mutate it.
+        self.running = {f for f in self.running if not f.done()}
+        while len(self.running) >= self.limit:
+            done, _ = wait(self.running, return_when=FIRST_COMPLETED)
+            self.running -= done
+        future = self.executor.submit(_recognize_and_close, image, options, recognize)
+        self.running.add(future)
+        return future
+
+    def close(self, failed=False):
+        if self.executor is not None:
+            self.executor.shutdown(wait=True, cancel_futures=failed)
+
+
+def _raster_items(page, pno, options, renderer, media_dir, first_id, errors, pool=None, jobs=None):
+    """Render raster regions on this thread. Without a pool OCR runs inline, as in 1.4.0; with a pool
+    each region gets result slots at its serial position and its job is finished later in page order."""
     items = []
     visible = page.bbox
     chars = page.chars
@@ -267,6 +336,7 @@ def _raster_items(page, pno, options, renderer, media_dir, first_id, errors):
             continue
         try:
             image = renderer.crop(pno, box, visible, dpi if enabled else min(144, dpi))
+            handed_off = False
             try:
                 if media_dir:
                     os.makedirs(media_dir, exist_ok=True)
@@ -284,22 +354,21 @@ def _raster_items(page, pno, options, renderer, media_dir, first_id, errors):
                         if overlap:
                             draw.rectangle([(sx * (overlap[0] - box[0]), sy * (overlap[1] - box[1])),
                                             (sx * (overlap[2] - box[0]), sy * (overlap[3] - box[1]))], fill='white')
-                    lines = recognize_region(image, dict(options, dpi=max(1, round(min(sx, sy) * 72))), recognize_image)
-                    if not lines:
-                        errors.append('OCR 未能从扫描区域识别出文字')
-                    for line in lines:
-                        if media_dir:
-                            x0, y0, x1, y1 = line['bbox']
-                            pixels = [max(0, x0 - 4), max(0, y0 - 4), min(image.width, x1 + 4), min(image.height, y1 + 4)]
-                            if pixels[0] < pixels[2] and pixels[1] < pixels[3]:
-                                line['ocr_region'] = {'image': iid, 'pixels': pixels}
-                        for target in [line] + line.get('words', []):
-                            x0, top, x1, bottom = target['bbox']
-                            target['bbox'] = _coords((box[0] + x0 / sx, box[1] + top / sy,
-                                                      box[0] + x1 / sx, box[1] + bottom / sy))
-                        items.append(dict(line, t='p', ocr=True))
+                    region_options = dict(options, dpi=max(1, round(min(sx, sy) * 72)))
+                    geometry = (box, sx, sy, image.width, image.height, iid, media_dir)
+                    if pool is None:
+                        lines = recognize_region(image, region_options, recognize_image)
+                        _place_lines(lines, items, errors, *geometry)
+                    else:
+                        future = pool.submit(image, region_options, recognize_image)
+                        handed_off = True      # the worker closes the image
+                        slot_items, slot_errors = _Slot(), _Slot()
+                        items.append(slot_items)
+                        errors.append(slot_errors)
+                        jobs.append((future, slot_items, slot_errors, geometry))
             finally:
-                image.close()
+                if not handed_off:
+                    image.close()
         except Exception as exc:
             errors.append('PDF 图像/OCR 读取失败：%s' % exc)
     return items
@@ -332,9 +401,52 @@ def read_layout(path, media_dir, options):
     import pdfplumber
     if 'scan_policy' not in options:
         options = dict(options, scan_policy=scan_policy())
+    workers = options.get('workers') or 1
+    pool = None
+    if workers > 1 and options.get('available'):
+        # Each tesseract child gets one OpenMP thread unless the user set OMP_THREAD_LIMIT.
+        options = dict(options, ocr_threads=1)
+        pool = _OcrPool(workers)
     blocks, figures, images, unread, recognized = [], [], {}, [], []
     np_ = nt = 0
+    image_total = 0
+    waiting = deque()
+
+    def finish_page(pno, items, errors):
+        nonlocal np_, nt
+        if not errors and not any(b.get('text') or any(c['text'] for c in b.get('cells', [])) for b in items):
+            errors.append('没有提取到文本或表格文字')
+        if errors:
+            unread.append({'page': pno, 'why': '；'.join(dict.fromkeys(errors))})
+        for block in _ordered_page(items):
+            block['page'] = pno
+            if block.get('ocr'):
+                recognized.append(block)
+            elif block['t'] == 'tbl':
+                block['id'] = 'T%d' % nt
+                nt += 1
+            else:
+                bid = 'P%d' % np_
+                block['id'] = bid
+                np_ += 1
+                if block['t'] == 'img':
+                    info = block.pop('info')
+                    iid, fid = info['id'], 'F%d' % len(figures)
+                    images[iid] = info
+                    block.update(t='p', text='', imgs=[iid], fig=fid, runs=[['', '@' + iid]])
+                    figures.append({'id': fid, 'para': bid, 'imgs': [iid], 'cap': '', 'page': pno})
+            blocks.append(block)
+
+    def finish_waiting(block):
+        while waiting and (block or all(job[0].done() for job in waiting[0][3])):
+            pno, items, errors, jobs = waiting.popleft()
+            for future, slot_items, slot_errors, geometry in jobs:
+                _finish_ocr(future, slot_items, slot_errors, geometry)
+            finish_page(pno, _flatten(items), _flatten(errors))
+
     with ExitStack() as stack:
+        if pool is not None:
+            stack.push(lambda kind, value, trace: pool.close(failed=kind is not None))
         stream = stack.enter_context(open(path, 'rb'))
         doc = stack.enter_context(pdfplumber.open(stream))
         renderer = _Renderer(path, stack)
@@ -357,35 +469,24 @@ def read_layout(path, media_dir, options):
                 items.extend(_native_paragraphs(page, boxes))
             except Exception as exc:
                 errors.append('文本读取失败：%s' % exc)
+            jobs = []
             try:
-                items.extend(_raster_items(page, pno, options, renderer, media_dir, len(images), errors))
+                # Every raster region becomes exactly one image entry, so the running total equals
+                # len(images) of the serial schedule even while earlier pages wait for OCR.
+                raster = _raster_items(page, pno, options, renderer, media_dir,
+                                       len(images) if pool is None else image_total, errors, pool, jobs)
+                items.extend(raster)
+                image_total += sum(1 for b in raster if not isinstance(b, _Slot) and b['t'] == 'img')
             except Exception as exc:
                 errors.append('图像读取失败：%s' % exc)
             finally:
                 original.close()
-
-            if not errors and not any(b.get('text') or any(c['text'] for c in b.get('cells', [])) for b in items):
-                errors.append('没有提取到文本或表格文字')
-            if errors:
-                unread.append({'page': pno, 'why': '；'.join(dict.fromkeys(errors))})
-            for block in _ordered_page(items):
-                block['page'] = pno
-                if block.get('ocr'):
-                    recognized.append(block)
-                elif block['t'] == 'tbl':
-                    block['id'] = 'T%d' % nt
-                    nt += 1
-                else:
-                    bid = 'P%d' % np_
-                    block['id'] = bid
-                    np_ += 1
-                    if block['t'] == 'img':
-                        info = block.pop('info')
-                        iid, fid = info['id'], 'F%d' % len(figures)
-                        images[iid] = info
-                        block.update(t='p', text='', imgs=[iid], fig=fid, runs=[['', '@' + iid]])
-                        figures.append({'id': fid, 'para': bid, 'imgs': [iid], 'cap': '', 'page': pno})
-                blocks.append(block)
+            if pool is None:
+                finish_page(pno, items, errors)
+            else:
+                waiting.append((pno, items, errors, jobs))
+                finish_waiting(block=False)
+        finish_waiting(block=True)
     for index, para in enumerate(recognized, start=np_):
         para['id'] = 'P%d' % index
     _compare_cover_title(blocks, title)

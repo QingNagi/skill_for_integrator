@@ -325,8 +325,9 @@ def ocr_hint(probe=False):
             res.update(available=False, engine=None, hint=str(exc))
     parser = _parser_signature()
     res["pinned_reader"] = parser.startswith('pinned-')
-    from .pdf_ocr import scan_policy
+    from .pdf_ocr import ocr_workers, scan_policy
     res["scan_policy"] = scan_policy()
+    res["workers"] = ocr_workers()          # not part of the signature: results do not depend on it
     res["ocr_identity"] = signature
     res["dpi"] = OCR_DPI
     res["signature"] = "pdf-ocr-v5:%s:%s:%s:%s:%s" % (
