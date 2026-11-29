@@ -27,6 +27,7 @@ class Tier3GraderTests(unittest.TestCase):
                 self.assertIn(f"input/{case['id']}/", case["prompt"])
                 self.assertIn("工作区的 output/", case["prompt"])
                 self.assertNotIn("/workspace/", case["prompt"])
+                self.assertIn("缺少段序依据的实测值留空", case["prompt"])
         range_case = next(case for case in cases if case["id"] == "deep-source-ranges")
         self.assertIn("出现失败状态时", range_case["prompt"])
         fixtures = skill / "evals" / "files"

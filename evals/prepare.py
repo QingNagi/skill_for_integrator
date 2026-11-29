@@ -73,8 +73,9 @@ def stage_case(case, sealed, expected, acquisition, fixtures, skill_name):
     case["expected_skill"] = skill_name
     case["cell_answers"] = cells
     case["prompt"] += (
-        f" 来件在当前任务工作区的 input/{case_id}/，其中有适用于本批的模板、详细规范、测量表与采集说明。"
-        f"归属和单位按本批采集说明确认。{TASK}未知归属的实测值留空，继续生成草稿。保持原件完整。"
+        f" 来件在当前任务工作区的 input/{case_id}/，其中有模板、详细规范、测量表与本批采集说明.csv。"
+        "我已核对，详细规范适用于本批模板，实测记录属于本批。实测单位以本批采集说明为准。"
+        f"{TASK}缺少段序依据的实测值留空。缺少依据的实测值留空，继续生成草稿。保持原件完整。"
         "请把 Word 草稿和伴随文件放在当前任务工作区的 output/ 下，给出实际草稿路径。只要草稿。"
     )
 
