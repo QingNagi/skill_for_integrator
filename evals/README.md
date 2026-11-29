@@ -8,6 +8,8 @@ Tier 2 从与源码门禁相同的技能包解包，并恢复 Linux 启动脚本
 
 Tier 3 在 Docker 中运行 Claude Code，每个用例分别有加载技能和基线两组。NVIDIA Build 提供模型服务。`evals.json` 定义 10 个正例和 1 个无需文件操作的负例。`prepare.py` 使用 `qa/accuracy_suite.py` 生成合成 Word、Excel 和采集说明，另有两例置于多层中文目录，测量表单名为 254 UTF-8 字节。评测配置和逐格答案仅在临时技能副本中生成。[官方数据集契约](https://docs.nvidia.com/skills/skillevaluator/eval-datasets)
 
+两组共用 `environment/Dockerfile`，其中包含 Claude 检查来件类型时可用的 `file` 工具和系统 CA 证书。
+
 评分保留 SkillEvaluator 的五个维度。自定义评分另记实测值逐格正确率、应填值正确率和应留空正确率。负例由官方评测检查聊天答复，由自定义评分检查交付目录。工作流按官方 Tier 3 判定控制退出码，上传公开报告作为证据。[官方报告契约](https://docs.nvidia.com/skills/skillevaluator/reports)
 
 在 Linux 上从仓库根目录验证数据集和评分器，无需模型凭据。

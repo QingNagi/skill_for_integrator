@@ -73,9 +73,9 @@ def stage_case(case, sealed, expected, acquisition, fixtures, skill_name):
     case["expected_skill"] = skill_name
     case["cell_answers"] = cells
     case["prompt"] += (
-        f" 来件在 /workspace/input/{case_id}/，其中有已有模板、详细规范、测量表与本批采集说明。"
-        f"归属和单位按本批采集说明确认。{TASK}保持原件完整。"
-        "请把 Word 草稿和伴随文件放在 /workspace/output/ 下，给出实际草稿路径。只要草稿。"
+        f" 来件在当前任务工作区的 input/{case_id}/，其中有适用于本批的模板、详细规范、测量表与采集说明。"
+        f"归属和单位按本批采集说明确认。{TASK}未知归属的实测值留空，继续生成草稿。保持原件完整。"
+        "请把 Word 草稿和伴随文件放在当前任务工作区的 output/ 下，给出实际草稿路径。只要草稿。"
     )
 
 
@@ -106,6 +106,7 @@ def prepare(destination):
             stage_case(case, sealed, expected, acquisition, evals / "files", dataset["skill_name"])
     (evals / "evals.json").write_text(json.dumps(dataset, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     shutil.copyfile(HERE / "config.yml", evals / "config.yml")
+    shutil.copytree(HERE / "environment", evals / "environment")
     # Harbor copies one standalone grader into /tests, so include the exact shared
     # QA comparison function there. The key only travels in verifier entry.json.
     grader = (HERE / "grader.py").read_text(encoding="utf-8")

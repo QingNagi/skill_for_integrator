@@ -22,6 +22,13 @@ class Tier3GraderTests(unittest.TestCase):
         self.assertEqual(len({case["id"] for case in cases}), 11)
         self.assertTrue(all(case["files"] == [f"evals/files/{case['id']}"] for case in cases[:-1]))
         self.assertEqual(sum(case["expected_skill"] is None for case in cases), 1)
+        for case in cases[:-1]:
+            with self.subTest(case=case["id"]):
+                self.assertIn(f"input/{case['id']}/", case["prompt"])
+                self.assertIn("工作区的 output/", case["prompt"])
+                self.assertNotIn("/workspace/", case["prompt"])
+        range_case = next(case for case in cases if case["id"] == "deep-source-ranges")
+        self.assertIn("出现失败状态时", range_case["prompt"])
         fixtures = skill / "evals" / "files"
         for case_id, identity in (("deep-source-voltages", "DEMO4100 L120"),
                                   ("deep-source-ranges", "DEMO4102 L122")):
