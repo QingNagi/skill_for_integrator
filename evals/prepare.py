@@ -61,9 +61,9 @@ def stage_case(case, sealed, expected, acquisition, fixtures, skill_name):
     book_path = incoming / (long_name if depth else book.name)
     shutil.copyfile(book, book_path)
     cells = expected[source.name]
+    parameters = rotated(PARAMETERS, sample - 1)
     if omitted:
         omit_measurements(book_path, omitted)
-        parameters = rotated(PARAMETERS, sample - 1)
         cells = [[""] * len(row) if parameter[1] == omitted else row for row, parameter in zip(cells, parameters)]
     with (incoming / "本批采集说明.csv").open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream)
@@ -72,10 +72,20 @@ def stage_case(case, sealed, expected, acquisition, fixtures, skill_name):
     case["files"] = [f"evals/files/{case_id}"]
     case["expected_skill"] = skill_name
     case["cell_answers"] = cells
+    sample_labels = "、".join(f"{sample_id}#" for sample_id in rotated([1, 2, 3, 4, 5], sample - 1))
+    reference_rows = "\n".join(
+        f"{parameter[1]} = " + "、".join(value or "留空" for value in row)
+        for parameter, row in zip(parameters, cells)
+    )
+    case["expected_output"] += (
+        f"\n封存的实测格对照。样品列按模板为 {sample_labels}。同一样品同一参数的重复测量含失败状态时，"
+        f"该格留空，即使另一次测量有数值。\n{reference_rows}"
+    )
     case["prompt"] += (
         f" 来件在当前任务工作区的 input/{case_id}/，其中有模板、详细规范、测量表与本批采集说明.csv。"
         "我已核对，详细规范适用于本批模板，实测记录属于本批。实测单位以本批采集说明为准。"
-        f"{TASK}缺少段序依据的实测值留空。缺少依据的实测值留空，继续生成草稿。保持原件完整。"
+        f"{TASK}同一样品同一参数的重复测量混有失败状态时，实测值留空，即使同一组还有数值。"
+        "缺少段序依据的实测值留空。缺少依据的实测值留空，继续生成草稿。保持原件完整。"
         "请把 Word 草稿和伴随文件放在当前任务工作区的 output/ 下，给出实际草稿路径。只要草稿。"
     )
 

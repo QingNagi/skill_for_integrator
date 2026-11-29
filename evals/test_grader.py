@@ -32,8 +32,13 @@ class Tier3GraderTests(unittest.TestCase):
                 self.assertIn("工作区的 output/", case["prompt"])
                 self.assertNotIn("/workspace/", case["prompt"])
                 self.assertIn("缺少段序依据的实测值留空", case["prompt"])
-        range_case = next(case for case in cases if case["id"] == "deep-source-ranges")
-        self.assertIn("出现失败状态时", range_case["prompt"])
+                self.assertIn("重复测量混有失败状态时", case["prompt"])
+                self.assertNotIn("封存的实测格对照", case["prompt"])
+                self.assertIn("封存的实测格对照", case["expected_output"])
+        missing_reference = next(case for case in cases if case["id"] == "missing-reference-voltage")
+        self.assertIn("2#、3#、4#、5#、1#", missing_reference["expected_output"])
+        self.assertIn("RIN = 84~85、留空、93~94、97~99、81~82", missing_reference["expected_output"])
+        self.assertIn("VREF = 留空、留空、留空、留空、留空", missing_reference["expected_output"])
         fixtures = skill / "evals" / "files"
         for case_id, identity in (("deep-source-voltages", "DEMO4100 L120"),
                                   ("deep-source-ranges", "DEMO4102 L122")):
