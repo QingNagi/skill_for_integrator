@@ -28,6 +28,7 @@ jobs:
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           SKILL_EVAL_LLM_PROVIDER: nv_build
+          SKILL_EVAL_GOAL_ACCURACY_BUDGET: '24000'
         run: |
           : "${NVIDIA_API_KEY:?Set the NVIDIA_API_KEY Actions secret for Tier 3.}"
           docker info --format '{{.ServerVersion}}'
