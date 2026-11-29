@@ -1,3 +1,6 @@
 schema_version: 1
+harbor:
+  runtime_env:
+    SKILL_EVAL_GOAL_ACCURACY_BUDGET: "24000"
 grading:
   mode: default_plus_custom

@@ -41,14 +41,20 @@ jobs:
           python - "$RUNNER_TEMP/tier3-runs/traced-template-fill" "$evaluator_status" <<'PY'
           import json
           from pathlib import Path
+          import re
           import sys
           from skillevaluator.reporting.base import assess_tier3_evidence
 
-          reports = list(Path(sys.argv[1]).glob("*/result.json"))
+          reports = list(Path(sys.argv[1]).glob("*/report.html"))
           if len(reports) != 1:
-              sys.exit(f"Expected one official Tier 3 result, found {len(reports)}")
-          payload = json.loads(reports[0].read_text(encoding="utf-8"))
-          outcome = assess_tier3_evidence([], payload, expected_skill_name="traced-template-fill")
+              sys.exit(f"Expected one official Tier 3 report, found {len(reports)}")
+          # In 1.2.1 raw result.json stores trial results. The native HTML report
+          # embeds the canonical assessment payload, including the summary.
+          canonical = re.findall(r'<script type="application/json" id="tier3-full">(.*?)</script>',
+                                 reports[0].read_text(encoding="utf-8"), flags=re.DOTALL)
+          if len(canonical) != 1:
+              sys.exit("Expected exactly one canonical assessment in the official report")
+          outcome = assess_tier3_evidence([], json.loads(canonical[0]), expected_skill_name="traced-template-fill")
           print(f"Tier 3: {outcome.status}; complete evidence: {outcome.evidence_complete}")
           if outcome.status != "pass" or not outcome.evidence_complete:
               sys.exit(outcome.reason)
