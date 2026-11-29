@@ -146,6 +146,12 @@ class VersionCheckTests(unittest.TestCase):
     def test_first_release_has_no_previous_version(self):
         self.assertEqual(check_version.check(self.make_tree(changelog=("1.4.1",)))[1], "")
 
+    def test_source_gate_rejects_missing_previous_version(self):
+        tree = self.make_tree(changelog=("1.4.1",))
+        self.assertTrue(check_version.check(tree, require_previous=True)[2])
+        (tree / "CHANGELOG.md").write_text("## 1.4.1\n\n## 1.4.0\n", encoding="utf-8")
+        self.assertEqual(check_version.check(tree, require_previous=True)[2], [])
+
     def test_repository_is_consistent(self):
         self.assertEqual(check_version.check()[2], [])
 

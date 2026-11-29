@@ -15,7 +15,7 @@ jobs:
           python-version: '3.13'
       - name: Check release version
         id: version
-        run: python -B tools/ci/check_version.py
+        run: python -B tools/ci/check_version.py --require-previous
       - name: Install official static scanners
         shell: bash
         run: |
@@ -34,7 +34,6 @@ jobs:
       - name: Build the source release
         run: python -B tools/build_offline_bundle.py --platform source --tag "${{ steps.version.outputs.version }}" --out "$RUNNER_TEMP/release"
       - name: Run source gate
-        if: steps.version.outputs.previous != ''
         shell: pwsh
         env:
           TTF_VERSION: ${{ steps.version.outputs.version }}

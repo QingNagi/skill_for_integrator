@@ -35,7 +35,7 @@ def changelog_versions(text):
     return re.findall(r"(?m)^##\s+(%s)\b" % VERSION, text)
 
 
-def check(root=ROOT, tag=None):
+def check(root=ROOT, tag=None, *, require_previous=False):
     skill = root / "traced-template-fill"
     version = skill_version((skill / "SKILL.md").read_text(encoding="utf-8"))
     problems = []
@@ -48,19 +48,22 @@ def check(root=ROOT, tag=None):
     if tag and tag.lstrip("v") != version:
         problems.append("标签 %s 与 SKILL.md 的 %s 不符" % (tag, version))
     previous = next((v for v in history[1:] if v != version), "")
+    if require_previous and not previous:
+        problems.append("源码发布门禁需要 CHANGELOG 里的上一版版本号")
     return version, previous, problems
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", help="要核对的标签；省略时在 GitHub 的标签构建中读取 GITHUB_REF")
+    parser.add_argument("--require-previous", action="store_true", help="源码门禁需要上一版版本号")
     args = parser.parse_args(argv)
     tag = args.tag
     ref = os.environ.get("GITHUB_REF", "")
     if tag is None and ref.startswith("refs/tags/"):
         tag = ref[len("refs/tags/"):]
     try:
-        version, previous, problems = check(tag=tag)
+        version, previous, problems = check(tag=tag, require_previous=args.require_previous)
     except (OSError, ValueError) as exc:
         print("版本检查失败：%s" % exc, file=sys.stderr)
         return 1
