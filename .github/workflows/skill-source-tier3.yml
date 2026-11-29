@@ -32,15 +32,31 @@ jobs:
           : "${NVIDIA_API_KEY:?Set the NVIDIA_API_KEY Actions secret for Tier 3.}"
           docker info --format '{{.ServerVersion}}'
           docker compose version
-          skillevaluator validate "$RUNNER_TEMP/traced-template-fill" --tiers 3 \
-            --no-autopilot --block-on-agent-eval --agents claude-code --env-mode docker \
+          skillevaluator tier3 evaluate "$RUNNER_TEMP/traced-template-fill" \
+            --agents claude-code --env-mode docker \
             --n-attempts 1 --n-concurrent 2 --results-dir "$RUNNER_TEMP/tier3-runs" \
             --evaluated-source-repository "$GITHUB_REPOSITORY" --evaluated-source-revision "$GITHUB_SHA" \
-            --report cli,json,html --output-dir "$RUNNER_TEMP/tier3"
+            --verbose
+          python - "$RUNNER_TEMP/tier3-runs" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+          from skillevaluator.reporting.base import assess_tier3_evidence
+
+          reports = list(Path(sys.argv[1]).glob("*/result.json"))
+          if len(reports) != 1:
+              sys.exit(f"Expected one official Tier 3 result, found {len(reports)}")
+          payload = json.loads(reports[0].read_text(encoding="utf-8"))
+          outcome = assess_tier3_evidence([], payload, expected_skill_name="traced-template-fill")
+          print(f"Tier 3: {outcome.status}; complete evidence: {outcome.evidence_complete}")
+          if outcome.status != "pass" or not outcome.evidence_complete:
+              sys.exit(outcome.reason)
+          PY
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
           name: skill-source-tier3-claude-code
           path: |
-            ${{ runner.temp }}/tier3/*.json
-            ${{ runner.temp }}/tier3/*.html
+            ${{ runner.temp }}/tier3-runs/*/result.json
+            ${{ runner.temp }}/tier3-runs/*/*.html
+            ${{ runner.temp }}/tier3-runs/*/tier3-benchmark.md
