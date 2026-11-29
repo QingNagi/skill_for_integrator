@@ -16,6 +16,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "qa"))
 from accuracy_suite import PARAMETERS, TASK, W, compare_cells, generate, rotated
+sys.path.insert(0, str(ROOT / "tools"))
+from build_offline_bundle import skill_bytes, source_files
 
 
 def storage_path(path):
@@ -82,9 +84,11 @@ def prepare(destination):
     if destination.name != dataset["skill_name"]:
         raise ValueError(f"Stage under a directory named {dataset['skill_name']}")
     destination = storage_path(destination)
-    shutil.copytree(ROOT / dataset["skill_name"], destination, ignore=shutil.ignore_patterns(
-        "__pycache__", "runtime", "offline-runtime", "py", "wheels", "_unpacked", "ocr", "evals",
-    ))
+    destination.mkdir(parents=True)
+    for original, relative in source_files():
+        path = destination / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(skill_bytes(original, relative))
     evals = destination / "evals"
     evals.mkdir()
     with tempfile.TemporaryDirectory() as tmp:

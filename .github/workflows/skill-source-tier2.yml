@@ -27,8 +27,10 @@ jobs:
         run: |
           : "${NVIDIA_API_KEY:?Set the NVIDIA_API_KEY Actions secret for Tier 2.}"
           mkdir -p "$RUNNER_TEMP/tier2"
+          python -B tools/build_offline_bundle.py --platform source --tag tier2 --out "$RUNNER_TEMP/reviewed-source"
+          python -m zipfile -e "$RUNNER_TEMP/reviewed-source/traced-template-fill-tier2-source.zip" "$RUNNER_TEMP/tier2-target"
           skillevaluator similarity-check evals/tier2 --save-catalog "$RUNNER_TEMP/tier2/catalog.json"
-          skillevaluator tier2 traced-template-fill --catalog "$RUNNER_TEMP/tier2/catalog.json" \
+          skillevaluator tier2 "$RUNNER_TEMP/tier2-target/traced-template-fill" --catalog "$RUNNER_TEMP/tier2/catalog.json" \
             --report cli,json,html --output-dir "$RUNNER_TEMP/tier2"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
