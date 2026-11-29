@@ -4,7 +4,7 @@
 
 Tier 2 检查技能说明和引用文档的内部重叠，再与 `tier2/` 中两份合成的相邻技能说明比对。使用 NVIDIA Build 的 `nvidia/nemotron-3.5-embed-1b` 嵌入模型。比较目录覆盖办公格式转换和实测数据核查。[Tier 2 指南](https://docs.nvidia.com/skills/skillevaluator/tier2-deduplication)
 
-Tier 2 从与源码门禁相同的技能包解包。Tier 3 先复制这份技能包的文件，再加入评测专用的 `evals/`。评估器把这些用例也计入 Tier 3 的目标摘要。对外发布资格要求同一评测目标的报告时，应在同一份临时评测目录上运行三个 Tier，并保留相同的目标摘要。
+Tier 2 从与源码门禁相同的技能包解包，并恢复 Linux 启动脚本的执行权限。Tier 3 先复制这份技能包的文件，再加入评测专用的 `evals/`。评估器把执行权限和加入的评测用例都计入目标摘要。对外发布资格要求同一评测目标的报告时，应在同一份临时评测目录上运行三个 Tier，并保留相同的目标摘要。
 
 Tier 3 在 Docker 中运行 Claude Code，每个用例分别有加载技能和基线两组。NVIDIA Build 提供模型服务。`evals.json` 定义 10 个正例和 1 个无需文件操作的负例。`prepare.py` 使用 `qa/accuracy_suite.py` 生成合成 Word、Excel 和采集说明，另有两例置于多层中文目录，测量表单名为 254 UTF-8 字节。评测配置和逐格答案仅在临时技能副本中生成。[官方数据集契约](https://docs.nvidia.com/skills/skillevaluator/eval-datasets)
 

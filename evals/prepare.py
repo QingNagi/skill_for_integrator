@@ -89,6 +89,8 @@ def prepare(destination):
         path = destination / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(skill_bytes(original, relative))
+        if os.name != "nt" and relative == "run.sh":
+            path.chmod(0o755)
     evals = destination / "evals"
     evals.mkdir()
     with tempfile.TemporaryDirectory() as tmp:
