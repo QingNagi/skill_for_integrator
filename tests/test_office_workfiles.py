@@ -133,7 +133,7 @@ class WordWorkfileTests(unittest.TestCase):
             def run_child(command, **kwargs):
                 work = Path(kwargs["env"]["TEMP"])
                 work_paths.append(work)
-                self.assertEqual(work.parent, root)
+                self.assertEqual(work.parent, root.resolve())
                 self.assertTrue(work.is_dir())
                 self.assertEqual(kwargs["env"]["TMP"], str(work))
                 self.assertEqual(os.environ["TMP"], str(invalid))
@@ -206,7 +206,7 @@ class WordWorkfileTests(unittest.TestCase):
             def convert_process(cmd, **kw):
                 work = Path(kw["cwd"])
                 works.append(work)
-                self.assertEqual(work.parent, root)
+                self.assertEqual(work.parent, root.resolve())
                 self.assertIn("-env:UserInstallation=" + (work / "p").as_uri(), cmd)
                 self.assertEqual({kw["env"][k] for k in ("TMPDIR", "TEMP", "TMP")}, {str(work)})
                 stage = Path(cmd[cmd.index("--outdir") + 1])

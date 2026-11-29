@@ -86,7 +86,8 @@ class PathIndependenceTests(unittest.TestCase):
             incoming = work / "来件 [批]"
             extended_path(incoming).mkdir(parents=True)
             # Input is valid on both filesystems. Adding the draft suffix would make it too long.
-            target = incoming / (("版本𠀀" * 24) + "详细模板.docx")
+            target = incoming / (("版本𠀀" * 23) + "详细模板甲乙.docx")
+            self.assertEqual(len(target.name.encode("utf-8")), 253)
             material = incoming / "研制任务书 #1.docx"
             shutil.copyfile(template, extended_path(target))
             shutil.copyfile(source, extended_path(material))

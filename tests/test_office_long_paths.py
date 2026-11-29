@@ -77,8 +77,8 @@ class OfficeLongPathTests(unittest.TestCase):
         def convert(command, **kw):
             input_path = Path(command[-1])
             output = Path(command[command.index("--outdir") + 1])
-            self.assertEqual(input_path, src)
-            self.assertNotEqual(output.parent, parent)
+            self.assertEqual(input_path, src.resolve())
+            self.assertNotEqual(output.parent, parent.resolve())
             self.assertIn("-env:UserInstallation=" + (output.parent / "p").as_uri(), command)
             (output / (input_path.stem + ".docx")).write_bytes(b"converted")
             return office.subprocess.CompletedProcess(command, 0)

@@ -181,7 +181,7 @@ def copy_with_streams(source, target):
 
 def prepare_input(path, work, engine, index=0, *, force=False):
     source, zone = check_input(path)
-    if not force and zone is None and not needs_input_copy(path, engine) and source == Path(os.path.abspath(fs.plain(path))):
+    if not force and zone is None and not (needs_input_copy(path, engine) or needs_input_copy(source, engine)):
         return source
     if fs.stat(source).st_size > fs.disk_usage(work).free:
         raise OSError("暂存目录空间不足，请设置 DI_SHORT_DIR 指向有足够空间的本地目录")

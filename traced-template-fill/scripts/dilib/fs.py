@@ -38,10 +38,10 @@ def resolve(path, strict=False):
 
 def error_message(exc):
     shown = copy.copy(exc)
-    for attr in ("filename", "filename2"):
-        value = getattr(exc, attr, None)
-        if isinstance(value, (str, bytes, os.PathLike)):
-            setattr(shown, attr, plain(value))
+    if isinstance(exc.filename, (str, bytes, os.PathLike)):
+        shown.filename = plain(exc.filename)
+    if isinstance(exc.filename2, (str, bytes, os.PathLike)):
+        shown.filename2 = plain(exc.filename2)
     if exc.errno == errno.ENAMETOOLONG or getattr(exc, "winerror", None) == 206:
         return "路径或单个文件名超过目标文件系统上限。%s" % shown
     return str(shown)
@@ -53,7 +53,7 @@ def open(path, *args, **kwargs):
     return builtins.open(path, *args, **kwargs)
 
 
-def raw_open(path, flags, mode=0o777):
+def raw_open(path, flags, mode=0o600):
     return os.open(storage(path), flags, mode)
 
 
@@ -107,15 +107,15 @@ def write_text(path, data, *args, **kwargs):
     return storage(path).write_text(data, *args, **kwargs)
 
 
-def makedirs(path, mode=0o777, exist_ok=False):
+def makedirs(path, mode=0o700, exist_ok=False):
     storage(path).mkdir(mode=mode, parents=True, exist_ok=exist_ok)
 
 
-def mkdir(path, mode=0o777, *, parents=False, exist_ok=False):
+def mkdir(path, mode=0o700, *, parents=False, exist_ok=False):
     storage(path).mkdir(mode=mode, parents=parents, exist_ok=exist_ok)
 
 
-def touch(path, mode=0o666, exist_ok=True):
+def touch(path, mode=0o600, exist_ok=True):
     storage(path).touch(mode=mode, exist_ok=exist_ok)
 
 

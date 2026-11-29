@@ -37,7 +37,7 @@ class OfficeStagingTests(unittest.TestCase):
             def launch(command, **options):
                 work = Path(options["cwd"])
                 workspaces.append(work)
-                self.assertEqual(work.parent, root)
+                self.assertEqual(work.parent, root.resolve())
                 self.assertIn("-env:UserInstallation=" + (work / "p").as_uri(), command)
                 self.assertIn("DisableMacrosExecution", fs.read_text(work / "p/user/registrymodifications.xcu"))
                 output = Path(command[command.index("--outdir") + 1]) / (Path(command[-1]).stem + ".pdf")
