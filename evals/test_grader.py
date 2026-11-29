@@ -1,5 +1,9 @@
 """Exercise the Tier 3 grading contract with synthetic Word drafts."""
+import json
+import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from functools import partial
@@ -53,6 +57,14 @@ class Tier3GraderTests(unittest.TestCase):
             companion.parent.mkdir()
             shutil.copyfile(draft, companion)
         self.assertEqual(grade(case, output)["overall"], 1)
+        verifier = root / "verifier"
+        verifier.mkdir()
+        entry = skill / "evals" / "entry.json"
+        entry.write_text(json.dumps(dict(case, agent_workdir=str(root / "container-workspace"))), encoding="utf-8")
+        env = dict(os.environ, HARBOR_WORKSPACE_DIR=str(root), HARBOR_TESTS_DIR=str(entry.parent),
+                   HARBOR_VERIFIER_DIR=str(verifier))
+        subprocess.run([sys.executable, "-B", str(entry.with_name("grader.py"))], env=env, check=True)
+        self.assertEqual(json.loads((verifier / "reward.json").read_text(encoding="utf-8"))["overall"], 1)
         doc.tables[0].rows[3].cells[5].text = "123"
         doc.save(draft)
         reward = grade(case, output)

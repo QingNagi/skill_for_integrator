@@ -51,7 +51,8 @@ def score_artifacts(case, output, compare):
 def main(compare):
     tests = Path(os.environ.get("HARBOR_TESTS_DIR", "/tests"))
     case = json.loads((tests / "entry.json").read_text(encoding="utf-8"))
-    output = Path(case["agent_workdir"]) / "output"
+    workspace = Path(os.environ.get("HARBOR_WORKSPACE_DIR") or case["agent_workdir"])
+    output = workspace / "output"
     result = score_artifacts(case, output, compare)
     verifier = Path(os.environ.get("HARBOR_VERIFIER_DIR", "/logs/verifier"))
     verifier.mkdir(parents=True, exist_ok=True)
