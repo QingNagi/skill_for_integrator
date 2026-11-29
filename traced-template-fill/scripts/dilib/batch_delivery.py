@@ -43,7 +43,7 @@ def write_delivery(batch, jobs, results):
     from .workflow import describe_item, review_summary
     directory = Path(jobs[0].dir).parent
     lines = ["# 批量草稿交付清单", ""]
-    fills = holds = unverified = 0
+    fills = holds = unverified = placed = 0
     historical = False
     for job, row in zip(jobs, results):
         if "review_summary" not in row:
@@ -56,6 +56,7 @@ def write_delivery(batch, jobs, results):
         fills += review["measurement_fills"]
         holds += review["measurement_holds"]
         unverified += row.get("unverified", 0)
+        placed += row.get("fills", 0)
         lines.extend(["## %s · %s" % (row["id"], markdown_text(Path(row["template"]).name)), "",
                       "- 模板 " + file_link(directory, row["template"]),
                       "- 草稿 " + file_link(directory, row["draft"]),
@@ -78,7 +79,8 @@ def write_delivery(batch, jobs, results):
         for warning in row.get("path_warnings", []):
             lines.append("- 路径提示：" + markdown_text(warning["message"]))
         lines.append("")
-    totals = "共 %d 份草稿，实测已填 %d 格、留空 %d 格，待核 %d 项。" % (len(results), fills, holds, unverified)
+    totals = "共 %d 份草稿，填入 %d 项，实测已填 %d 格、留空 %d 格，待核 %d 项。" % (
+        len(results), placed, fills, holds, unverified)
     if historical:
         totals += "含旧版计划时，数量按已登记位置统计。"
     lines[2:2] = [totals, ""]

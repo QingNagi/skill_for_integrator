@@ -23,6 +23,8 @@ metadata:
 
 ## Instructions · 从接件到交付
 
+用户已提供批量清单和原话文件时，直接用项目入口运行 `DI batch run 清单.json --task-file 原话.txt --draft --json`。清单里的来件由技能读取，深目录也按清单路径交给工具。在 Windows 的 Git Bash 里，项目入口可用 `bash .claude/skills/traced-template-fill/run.sh`。
+
 1. 原样传入本次要求，包括用户已经明确的样品、工况、精度和留空条件。单模板每个来源传一个 `-s`。多模板使用下面的批量入口。
 
    **传入用户原话。** Windows 上先在当前工作区写一个本次专用的 UTF-8 文本文件，文件名用英文字母、数字和下划线。将委托及确认原话分别通过 --task-file 和 --user-quote-file 传入。Windows PowerShell 5.1 使用文件路径传递，避免管道损坏中文。在 Linux Bash 下，一行文字可以直接传参，复杂原话用文件或单引号定界的 here-doc 传给 --task-file -。交付后，临时文件由创建它的宿主管理。
@@ -33,7 +35,7 @@ metadata:
 |---|---|
 | `needs_answers` | 一次展示 `all_questions` 的全部问题和原选项编号，四题表单可用 `questions`。`question_groups` 里的子题以父题确认为前提，可与父题一起回答。`suggested_answers` 列出在用户原话中有依据的选项和依据原句，这些可用 `suggested_args`（接在 `DI` 后）一次登记；`needs_user` 的题和尚缺证据的题停下来问用户。返回含 `rejected` 时其余回答已登记，只按各题的 `missing` 补问。 |
 | `draft_ready / deliver_draft` | `task_complete` 为 true，此任务已结束。把 `message` 交给用户，其中有三个路径和已填、留空、未填、未核数量。 |
-| `draft_ready / deliver_drafts` | 整批完成。把 `message` 和 `delivery_report` 交给用户。清单已列出每份模板、草稿、报告、快照链接、实测填入及留空数、遗留原因。可以直接用这份清单答复。 |
+| `draft_ready / deliver_drafts` | 直接结束工具调用。用 `summary` 和 `message` 汇报，把完整的 `delivery_report` 路径原样给用户。各份草稿、报告及快照可从索引打开。 |
 | `draft_ready / review_then_deliver` | 此任务同样已结束。`message` 与 `review_items` 已写明每处待核位置的参数、样品、源值、单位、工况和原因，直接交给用户，不再调用 `show`。只有 `review_excerpts` 的条目含 `error` 时，才用一次 `DI show 任务目录 引用… --full` 回读。 |
 | `review_existing_draft` 或 `review_evidence` | 批次复用时发现已交付文件或证据发生变化。保留现有草稿，核对返回的任务、变更文件和需要用户确认的内容。 |
 | `blocked` | 说明具体拦截原因，处理要求的原件、证据、授权或 Word 批注。 |

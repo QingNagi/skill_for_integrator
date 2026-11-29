@@ -1,6 +1,6 @@
 # 命令参考
 
-`DI` 在 Windows 自部署包中表示 `& "<技能目录>/run.ps1"`，Linux 套装使用 `bash "<技能目录>/run.sh"`，展开后的技能可用内置 Python 执行 `scripts/di.py`；`<任务目录>` = run/new 输出的“已建立任务”路径。
+`DI` 在 Windows PowerShell 中可用 `& "<技能目录>/run.cmd"`。在 Windows Git Bash 和 Linux 中可用 `bash "<技能目录>/run.sh"`。任务目录使用 `run/new` 返回的 `job` 路径。
 
 | 命令 | 用途 | 常用参数 |
 |---|---|---|

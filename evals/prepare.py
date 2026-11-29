@@ -54,7 +54,8 @@ def stage_case(case, sealed, expected, acquisition, fixtures, skill_name):
     for name in ("模板.docx", "详细规范.docx"):
         shutil.copyfile(source / name, incoming / name)
     book, = source.glob("*.xlsx")
-    long_name = "测量记录" * 20 + "采录甲.xlsx"  # 254 UTF-8 bytes
+    identity = book.stem.removesuffix(" 测量表")
+    long_name = f"{identity} {'测量记录' * 19}测量_{book.suffix}"  # 254 UTF-8 bytes
     book_path = incoming / (long_name if depth else book.name)
     shutil.copyfile(book, book_path)
     cells = expected[source.name]

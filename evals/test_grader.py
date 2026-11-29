@@ -23,8 +23,10 @@ class Tier3GraderTests(unittest.TestCase):
         self.assertTrue(all(case["files"] == [f"evals/files/{case['id']}"] for case in cases[:-1]))
         self.assertEqual(sum(case["expected_skill"] is None for case in cases), 1)
         fixtures = skill / "evals" / "files"
-        for case_id in ("deep-source-voltages", "deep-source-ranges"):
+        for case_id, identity in (("deep-source-voltages", "DEMO4100 L120"),
+                                  ("deep-source-ranges", "DEMO4102 L122")):
             book, = (fixtures / case_id).rglob("*.xlsx")
+            self.assertTrue(book.name.startswith(identity + " "))
             self.assertEqual(len(book.name.encode("utf-8")), 254)
             self.assertGreater(len(str(book.relative_to(fixtures)).encode("utf-16-le")) // 2, 259)
         case = cases[0]
