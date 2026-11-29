@@ -17,6 +17,10 @@ on:
       - 'qa/check_linux_pair.sh'
       - 'qa/run_tests.py'
       - '.github/workflows/linux-offline.yml'
+      - 'qa/accuracy_suite.py'
+      - 'qa/run_accuracy_suite.py'
+      - 'tools/ci/**'
+      - 'CHANGELOG.md'
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,6 +28,7 @@ jobs:
   source-core:
     runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
         runner: [ubuntu-24.04, windows-2022]
         python: ['3.10', '3.14']
@@ -44,12 +49,32 @@ jobs:
           else
             python -m pip install --only-binary=:all: 'pdfplumber==0.11.11' 'pypdf==6.21.4' 'Pillow==13.0.0' 'pypdfium2==5.15.2'
           fi
+          python -B tools/ci/check_version.py
           python -B qa/run_tests.py 2>&1 | tee "$RUNNER_TEMP/source-tests.log"
+      - name: Accuracy suite on the five sealed synthetic cases
+        shell: bash
+        env:
+          PYTHONIOENCODING: utf-8   # the runner prints case names; the tool itself is not affected
+        run: |
+          python -B qa/accuracy_suite.py generate "$RUNNER_TEMP/accuracy/in"
+          python -B qa/run_accuracy_suite.py traced-template-fill/scripts/di.py "$RUNNER_TEMP/accuracy/in" "$RUNNER_TEMP/accuracy/out" \
+            | tee "$RUNNER_TEMP/accuracy.log"
+          python - "$RUNNER_TEMP/accuracy.log" <<'PY'
+          import json, sys
+          lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+          counts = json.loads(lines[-1])["counts"]
+          expected = {"正确填写": 70, "错误填写": 0, "正确留空": 130, "错误留空": 0}
+          if counts != expected:
+              sys.exit("accuracy changed: %s" % counts)
+          print("accuracy", counts)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: source-tests-${{ matrix.runner }}-${{ matrix.python }}
-          path: ${{ runner.temp }}/source-tests.log
+          path: |
+            ${{ runner.temp }}/source-tests.log
+            ${{ runner.temp }}/accuracy.log
   offline:
     strategy:
       fail-fast: false
