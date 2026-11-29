@@ -2,7 +2,6 @@
 """xlsx / xls / csv / md / txt / pdf -> 内容模型。"""
 from __future__ import annotations
 
-import codecs
 import csv
 import datetime
 import io
@@ -15,7 +14,7 @@ from decimal import Decimal, InvalidOperation
 from .ooxml import validate_package_limits
 from .safe_xml import parse_xml
 
-from .common import DIError, short
+from .common import DIError, decode_text, short
 from .text_patterns import CAPTION_RE, HEAD_PATTERNS
 
 S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -291,20 +290,23 @@ def read_xls(path):
 
 
 def _decode_export(path):
+    """Decode a text export once, before any delimiter or heading detection."""
     with open(path, "rb") as stream:
         raw = stream.read()
-    if raw.startswith(codecs.BOM_UTF8):
-        return raw.decode("utf-8-sig"), "utf-8-sig"
-    for encoding in ("utf-8", "gb18030"):
-        try:
-            return raw.decode(encoding), encoding
-        except UnicodeDecodeError:
-            continue
-    return raw.decode("latin-1"), "latin-1"
+    return decode_text(raw, what="文本文件")
+
+
+def _text_meta(model, decoded):
+    model["encoding"] = decoded.encoding
+    model["encoding_label"] = decoded.label
+    if decoded.warnings:
+        model.setdefault("read_warnings", []).extend(decoded.warnings)
+    return model
 
 
 def read_csv(path):
-    text, encoding = _decode_export(path)
+    decoded = _decode_export(path)
+    text = decoded.text
     dialect = csv.excel
     try:
         dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t|")
@@ -312,7 +314,8 @@ def read_csv(path):
         pass
     rows = []
     numeric_text = {}
-    for row in csv.reader(io.StringIO(text), dialect):
+    # newline="" keeps CR/LF inside quoted cells for the csv module, as its documentation requires.
+    for row in csv.reader(io.StringIO(text, newline=""), dialect):
         out = []
         for v in row:
             v = v.strip()
@@ -330,9 +333,9 @@ def read_csv(path):
         rows.append(out)
     ncols = max((len(r) for r in rows), default=0)
     rows = [r + [None] * (ncols - len(r)) for r in rows]
-    return {"type": "xlsx", "title": os.path.splitext(os.path.basename(path))[0],
-            "encoding": encoding, "sheets": [{"name": "Sheet1", "nrows": len(rows), "ncols": ncols, "rows": rows, "merges": [], "charts": [],
-                        "numeric_text": numeric_text}]}
+    return _text_meta({"type": "xlsx", "title": os.path.splitext(os.path.basename(path))[0],
+            "sheets": [{"name": "Sheet1", "nrows": len(rows), "ncols": ncols, "rows": rows, "merges": [], "charts": [],
+                        "numeric_text": numeric_text}]}, decoded)
 
 
 # ======================================================================= 文本类：md / txt
@@ -371,10 +374,10 @@ def _pseudo_rank(text):
 
 
 def read_markdown(path, text=None):
+    decoded = None
     if text is None:
-        with open(path, "rb") as stream:
-            raw = stream.read()
-        text = raw.decode("utf-8-sig", "replace")
+        decoded = _decode_export(path)
+        text = decoded.text
     lines = text.splitlines()
     blocks, figures = [], []
     np_ = nt = nf = 0
@@ -500,16 +503,16 @@ def read_markdown(path, text=None):
             ext = os.path.splitext(fp)[1].lstrip(".").lower()
             images[iid] = {"id": iid, "file": fp, "ext": ext}
     title = next((b["text"] for b in blocks if b.get("lvl") == 0), os.path.splitext(os.path.basename(path or "md"))[0])
-    return {"type": "md", "title": title, "blocks": blocks, "sections": secs, "figures": figures, "comments": [],
-            "images": images, "stats": {"paras": np_, "tables": nt, "figures": nf}}
+    model = {"type": "md", "title": title, "blocks": blocks, "sections": secs, "figures": figures, "comments": [],
+             "images": images, "stats": {"paras": np_, "tables": nt, "figures": nf}}
+    return _text_meta(model, decoded) if decoded is not None else model
 
 
 def read_txt(path):
-    text, encoding = _decode_export(path)
-    m = read_markdown(path, text=text)
+    decoded = _decode_export(path)
+    m = read_markdown(path, text=decoded.text)
     m["type"] = "txt"
-    m["encoding"] = encoding
-    return m
+    return _text_meta(m, decoded)
 
 
 # ======================================================================= PDF

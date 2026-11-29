@@ -65,6 +65,9 @@ def write_report(job, plan, draft, ver, warns, used_defaults=False):
         backend = model.m.get("pdf_backend")
         if backend:
             runtime.append("- %s PDF 读取器：%s %s" % (alias, backend, model.m.get("pdf_backend_version", "旧缓存未登记")))
+        if model.m.get("encoding_label"):
+            fallback = "（⚠ 未能识别，见警告）" if model.m.get("encoding") == "latin-1" else ""
+            runtime.append("- %s 文本编码：%s%s" % (alias, model.m["encoding_label"], fallback))
         if model.m.get("backend_note"):
             runtime.insert(0, "> ⚠ %s 已降级读取。%s" % (alias, model.m["backend_note"]))
     L[2:2] = runtime

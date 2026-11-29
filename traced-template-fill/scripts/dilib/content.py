@@ -9,13 +9,16 @@ import os
 import re
 
 from . import office
-from .common import DIError, bigrams, contains_score, ensure_dir, file_sha1, read_json, short, write_json
+from .common import TEXT_DECODER_VERSION, DIError, bigrams, contains_score, ensure_dir, file_sha1, read_json, short, write_json
 
 MODEL_VERSION = 15
 DOC_EXT = {".docx", ".docm", ".dotx"}
 LEGACY_WORD = {".doc", ".wps", ".wpt", ".rtf", ".dot", ".odt", ".mht"}
 SHEET_EXT = {".xlsx", ".xlsm"}
 LEGACY_SHEET = {".xls", ".et", ".ett", ".ods", ".xlsb"}
+# Only these models depend on decode_text. Their cache entries record the decoder version, so a
+# decoder fix rebuilds them once while DOCX/XLSX/PDF models keep using MODEL_VERSION alone.
+TEXT_EXT = {".csv", ".tsv", ".md", ".markdown", ".txt"}
 
 
 def work_copy(path, cache_dir):
@@ -49,7 +52,9 @@ def load_model(path, cache_dir):
     if ext == ".pdf":
         from . import _bootstrap
         ocr = dict(_bootstrap.ocr_hint(), ocr_cache_dir=os.path.join(cache_dir, "ocr"))
-    if m and m.get("_v") == MODEL_VERSION and (not ocr or m.get("_pdf_reader") == ocr["signature"]):
+    text_kind = ext in TEXT_EXT
+    if (m and m.get("_v") == MODEL_VERSION and (not ocr or m.get("_pdf_reader") == ocr["signature"])
+            and (not text_kind or m.get("_text_decoder") == TEXT_DECODER_VERSION)):
         return m
     media = ensure_dir(os.path.join(cache_dir, "media", key))
     wp = work_copy(path, cache_dir)
@@ -89,6 +94,8 @@ def load_model(path, cache_dir):
     else:
         raise DIError("不支持的文件类型：%s" % ext)
     m["_v"] = MODEL_VERSION
+    if text_kind:
+        m["_text_decoder"] = TEXT_DECODER_VERSION
     m["path"] = os.path.abspath(path)
     m["work"] = os.path.abspath(wp)
     m["sha1"] = sha

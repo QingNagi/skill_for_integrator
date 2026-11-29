@@ -5,9 +5,11 @@ sentence is listed in ``needs_user`` and still has to be asked. Suggestions neve
 the agent shows them, and registers them with ``answer`` only when the request already settles them.
 """
 import csv
+import io
 import os
 import re
 
+from .common import DIError, decode_text
 from .decisions import source_confirmation, needs_reviewer_reply, protected_question
 
 SAMPLE_BY_ID = r"按样品(?:编号|号)|样品(?:编号|号)(?:一一)?对应|忽略模板(?:中|里)?没有的样品|而非列(?:的)?顺序|不按列(?:的)?顺序"
@@ -49,9 +51,11 @@ def manifest_file(job, sents):
     labels = None
     if path and path.lower().endswith(".csv"):
         try:
-            with open(path, encoding="utf-8-sig", newline="") as stream:
-                labels = {(row.get("标签") or "").strip().casefold() for row in csv.DictReader(stream)}
-        except (OSError, UnicodeError, csv.Error):
+            with open(path, "rb") as stream:
+                text = decode_text(stream.read(), strict=True).text
+            labels = {(row.get("标签") or "").strip().casefold()
+                      for row in csv.DictReader(io.StringIO(text, newline=""))}
+        except (OSError, UnicodeError, DIError, csv.Error):
             labels = None
     registered = bool((job.read("answers.json", {}) or {}).get("_program_manifest"))
     return {"sentence": sentence, "path": path, "name": names[0] if names else None,

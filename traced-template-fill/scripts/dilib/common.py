@@ -79,6 +79,117 @@ def write_json(path, data, compact=False):
         raise
 
 
+# ---------------------------------------------------------------- 文本解码
+# Bump when decode_text can return different text for the same bytes. Parsed
+# models of text sources (csv/tsv/txt/md) carry this number in their cache entry.
+TEXT_DECODER_VERSION = 1
+
+_BOMS = (  # UTF-32 LE starts with the UTF-16 LE BOM, so the longer marks come first.
+    (b"\xff\xfe\x00\x00", "utf-32-le", "UTF-32 LE"),
+    (b"\x00\x00\xfe\xff", "utf-32-be", "UTF-32 BE"),
+    (b"\xef\xbb\xbf", "utf-8-sig", "UTF-8"),
+    (b"\xff\xfe", "utf-16-le", "UTF-16 LE"),
+    (b"\xfe\xff", "utf-16-be", "UTF-16 BE"),
+)
+_LABELS = {"utf-8": "UTF-8", "utf-8-sig": "UTF-8", "gb18030": "GB18030", "latin-1": "Latin-1",
+           "utf-16-le": "UTF-16 LE", "utf-16-be": "UTF-16 BE", "utf-32-le": "UTF-32 LE", "utf-32-be": "UTF-32 BE"}
+
+
+class DecodedText(tuple):
+    """(text, encoding, bom, warnings) with a readable label for reports."""
+    __slots__ = ()
+
+    def __new__(cls, text, encoding, bom=False, warnings=()):
+        return tuple.__new__(cls, (text, encoding, bom, list(warnings)))
+
+    text = property(lambda self: self[0])
+    encoding = property(lambda self: self[1])
+    bom = property(lambda self: self[2])
+    warnings = property(lambda self: self[3])
+
+    @property
+    def label(self):
+        name = _LABELS.get(self.encoding, self.encoding)
+        return name + ("（带 BOM）" if self.bom else "")
+
+
+def _zero_pattern(raw, width):
+    """Share of zero bytes at each offset modulo width, over the first 64 KiB."""
+    sample = raw[:65536]
+    sample = sample[:len(sample) - len(sample) % width]
+    units = len(sample) // width
+    if not units:
+        return None
+    return [sample[offset::width].count(0) / units for offset in range(width)]
+
+
+def _guess_wide(raw):
+    """UTF-16/32 without BOM: ASCII digits, separators and newlines carry zero bytes on one side."""
+    if 0 not in raw[:65536]:
+        return None
+    if len(raw) % 4 == 0:
+        z = _zero_pattern(raw, 4)
+        if z and min(z[1], z[2], z[3]) >= 0.5 and z[0] <= 0.05:
+            return "utf-32-le"
+        if z and min(z[0], z[1], z[2]) >= 0.5 and z[3] <= 0.05:
+            return "utf-32-be"
+    if len(raw) % 2 == 0:
+        z = _zero_pattern(raw, 2)
+        if z and z[1] >= 0.1 and z[0] <= z[1] / 10:
+            return "utf-16-le"
+        if z and z[0] >= 0.1 and z[1] <= z[0] / 10:
+            return "utf-16-be"
+    return None
+
+
+def decode_text(raw, strict=False, what="文本"):
+    """Decode exported text: BOM, BOM-less UTF-16/32, UTF-8, GB18030, then Latin-1 (lenient only).
+
+    Returns DecodedText(text, encoding, bom, warnings). strict=True raises DIError instead of
+    falling back to Latin-1 and instead of replacing a truncated final UTF-8 character."""
+    if isinstance(raw, str):
+        return DecodedText(raw, "utf-8")
+    raw = bytes(raw)
+    for mark, encoding, _ in _BOMS:
+        if raw.startswith(mark):
+            try:
+                # "utf-8-sig" removes exactly one BOM, as 1.4.0 did; the encoding name stays compatible.
+                text = raw.decode(encoding) if encoding == "utf-8-sig" else raw[len(mark):].decode(encoding)
+                return DecodedText(text, encoding, True)
+            except UnicodeDecodeError:
+                if encoding.startswith("utf-32"):
+                    continue      # FF FE 00 00 may also be a UTF-16 LE BOM followed by U+0000.
+                break
+    wide = _guess_wide(raw)
+    if wide:
+        try:
+            return DecodedText(raw.decode(wide), wide)
+        except UnicodeDecodeError:
+            pass
+    try:
+        return DecodedText(raw.decode("utf-8"), "utf-8")
+    except UnicodeDecodeError as exc:
+        truncated = exc.reason == "unexpected end of data" and exc.end == len(raw) and len(raw) - exc.start < 4
+        if truncated and not strict:
+            return DecodedText(raw.decode("utf-8", "replace"), "utf-8", False,
+                               ["%s末尾的字符不完整（文件可能被截断），已按 UTF-8 读取并以替换符表示" % what])
+        if truncated:
+            raise DIError("%s末尾的 UTF-8 字符不完整，文件可能被截断。" % what)
+    try:
+        return DecodedText(raw.decode("gb18030"), "gb18030")
+    except UnicodeDecodeError:
+        pass
+    if strict:
+        raise DIError("%s编码须为 UTF-8、UTF-16、UTF-32 或 GB18030（GBK）。" % what)
+    return DecodedText(raw.decode("latin-1"), "latin-1", False,
+                       ["%s不是 UTF-8、UTF-16、UTF-32 或 GB18030，已按 Latin-1 读取，中文和符号可能显示为乱码，请核对原件或另存为 UTF-8" % what])
+
+
+def normalize_quote(text):
+    """Recorded user wording: LF line endings, no trailing newline, every other character kept."""
+    return text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+
+
 def cache_hasher():
     """Keep cache keys and saved answers compatible with previous releases."""
     return hashlib.new("sha1", usedforsecurity=False)

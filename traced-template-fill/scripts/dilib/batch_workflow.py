@@ -2,13 +2,14 @@
 import argparse
 import csv
 import datetime
+import io
 import hashlib
 import json
 import os
 from pathlib import Path
 
 from . import evidence
-from .common import DIError, out, read_json, write_json
+from .common import DIError, decode_text, out, read_json, write_json
 from .decisions import protected_question, require_quote
 from .draft_review import pending
 from .input_paths import split_paths
@@ -19,8 +20,13 @@ from .workflow import ask_form, plan_result
 
 def read_rows(path):
     try:
-        with path.open(encoding="utf-8-sig", newline="") as stream:
-            rows = list(csv.DictReader(stream)) if path.suffix.casefold() == ".csv" else json.load(stream)
+        if path.suffix.casefold() == ".csv":
+            # Excel on Chinese Windows saves "CSV" as GBK and "Unicode text" as UTF-16.
+            text = decode_text(path.read_bytes(), strict=True, what="批量清单").text
+            rows = list(csv.DictReader(io.StringIO(text, newline="")))
+        else:
+            with path.open(encoding="utf-8-sig", newline="") as stream:
+                rows = json.load(stream)
     except (ValueError, csv.Error) as exc:
         raise DIError("无法读取批量清单：" + str(exc)) from exc
     if not isinstance(rows, list) or not rows or not all(isinstance(row, dict) for row in rows):

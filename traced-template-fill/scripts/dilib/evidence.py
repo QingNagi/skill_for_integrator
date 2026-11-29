@@ -5,7 +5,7 @@ import io
 import json
 from pathlib import Path
 
-from .common import DIError, ReviewBlocked, read_json, write_json
+from .common import DIError, ReviewBlocked, decode_text, read_json, write_json
 from .preferences import locked_preferences, project_dir
 
 RULES = Path(__file__).resolve().parents[2] / "config" / "rules"
@@ -160,14 +160,8 @@ def save_plan_facts(job, plan, answers, manifest=None):
 def read_csv_evidence(path):
     try:
         raw = Path(path).read_bytes()
-        for encoding in ("utf-8-sig", "gb18030"):
-            try:
-                text = raw.decode(encoding)
-                break
-            except UnicodeDecodeError:
-                continue
-        else:
-            raise DIError("证据 CSV 编码须为 UTF-8 或 GB18030。")
+        # Strict: evidence never falls back to Latin-1. UTF-16 covers Excel "Unicode text" exports.
+        text = decode_text(raw, strict=True, what="证据 CSV ").text
         reader = csv.DictReader(io.StringIO(text, newline=""), strict=True)
         if not reader.fieldnames or len(set(reader.fieldnames)) != len(reader.fieldnames):
             raise DIError("CSV 表头缺失或有重名列。")
