@@ -37,7 +37,7 @@ def save_exclusive(directory, stem, data):
 
 
 def write_delivery(batch, jobs, results):
-    from .workflow import review_summary
+    from .workflow import describe_item, review_summary
     directory = Path(jobs[0].dir).parent
     lines = ["# 批量草稿交付清单", ""]
     fills = holds = unverified = 0
@@ -68,6 +68,8 @@ def write_delivery(batch, jobs, results):
                 lines.append("- %s（%d 处）%s" % (heading, item["count"], markdown_text(item["reason"])))
         if row.get("unverified") and not review.get("unverified_reasons"):
             lines.append("- 旧版登记有 %d 个未核项，明细请查本项目审核报告。" % row["unverified"])
+        for item in row.get("review_items", [])[:8]:
+            lines.append("- 核对：" + markdown_text(describe_item(item)))
         for warning in dict.fromkeys(row.get("warnings", [])):
             lines.append("- 提示：" + markdown_text(warning))
         lines.append("")

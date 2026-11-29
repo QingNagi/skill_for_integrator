@@ -367,6 +367,60 @@ def _ocr_review(block):
     return ' '.join(labels)
 
 
+def sheet_cell_context(model, rng, header_row=None, label_col=None, max_rows=12):
+    """Referenced cells with their column header and the labels of their row (parameter, unit, condition)."""
+    from .read_other import col_letter, split_ref
+    sheet, cells = rng.split("!", 1) if "!" in rng else (None, rng)
+    sh = next((s for s in model.m["sheets"] if s["name"] == sheet), None) if sheet else model.m["sheets"][0]
+    if sh is None:
+        raise DIError("找不到工作表 %s" % sheet)
+    first, _, last = cells.partition(":")
+    r0, c0 = split_ref(first)
+    r1, c1 = split_ref(last) if last else (r0, c0)
+    rows = sh["rows"]
+
+    def value(r, c):
+        row = rows[r] if 0 <= r < len(rows) else []
+        v = row[c] if 0 <= c < len(row) else None
+        return "" if v is None else str(v).strip()
+    head = (header_row or 1) - 1
+    lc = split_ref(label_col + "1")[1] if isinstance(label_col, str) and label_col else int(label_col or 0)
+    labels = [c for c in range(lc, min(c0, lc + 4))
+              if c == lc or (value(head, c) and not re.fullmatch(r"[\d.#\s]+", value(head, c)))]
+    names = {c: value(head, c) or col_letter(c) for c in labels}
+    found = []
+    for r in range(r0, min(r1, r0 + max_rows - 1) + 1):
+        for c in range(c0, c1 + 1):
+            found.append({"cell": "%s%d" % (col_letter(c), r + 1), "row_index": r, "column_index": c,
+                          "value": value(r, c), "column": value(head, c), "row": {names[x]: value(r, x) for x in labels}})
+    return {"sheet": sh["name"], "header_row": head + 1, "label_columns": labels, "names": names,
+            "range": (r0, c0, min(r1, r0 + max_rows - 1), c1), "cells": found}
+
+
+def render_cell_context(model, rng, header_row=None, label_col=None):
+    """Like render_sheet for a few cells, but keeps the header row and row labels in view."""
+    from .read_other import col_letter
+    ctx = sheet_cell_context(model, rng, header_row, label_col)
+    r0, c0, r1, c1 = ctx["range"]
+    labels = ctx["label_columns"]
+    note = "第 %d 行为表头" % ctx["header_row"]
+    if labels:
+        note += "，%s 列为行标签" % "、".join(col_letter(c) for c in labels)
+    lines = ["工作表 %s  %s%d:%s%d（%s）" % (ctx["sheet"], col_letter(c0), r0 + 1, col_letter(c1), r1 + 1, note)]
+    heads = ["%s %s" % (col_letter(c), ctx["names"][c]) for c in labels]
+    by_column = {}
+    for cell in ctx["cells"]:
+        by_column.setdefault(cell["column_index"], cell["column"])
+    heads += ["%s（表头 %s）" % (col_letter(c), by_column.get(c) or "—") for c in range(c0, c1 + 1)]
+    lines.append("| 行 | " + " | ".join(heads) + " |")
+    rows = {}
+    for cell in ctx["cells"]:
+        rows.setdefault(cell["row_index"], (cell["row"], []))[1].append(cell["value"])
+    for r, (labels_of_row, values) in sorted(rows.items()):
+        lines.append("| %d | " % (r + 1) + " | ".join(list(labels_of_row.values()) + values) + " |")
+    return "\n".join(lines)
+
+
 def render_sheet(model, rng=None, max_rows=40, cell_chars=20):
     m = model.m
     sheet, cells = None, rng

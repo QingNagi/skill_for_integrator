@@ -29,6 +29,59 @@ def copied_request(task, quote):
     return bool(clauses) and all(clause in original for clause in clauses)
 
 
+# A sentence copied from the request may settle a question only when it states this very decision.
+SEGMENT_TOPIC = r"段序|分段|段的?归属|程序清单|测试程序"
+OMISSION = r"留空|不填|省略|跳过|空着|不予填写"
+UNIT_TOPIC = r"单位"
+UNIT_FINDING = r"为准|一致|已核对|已核实|核对过|换算后?填写?|按.{0,8}单位"
+CONDITION_TOPIC = r"工况|测试条件|试验条件"
+CONDITION_FINDING = r"一致|为准|已核对|已核实|核对过|均在|下测得|实际"
+SUFFIX_TOPIC = r"未注明(?:条件|工况)|未标注(?:条件|工况)|无(?:条件)?后缀"
+SUFFIX_FINDING = r"适用|属于|纳入|按.{0,8}(?:工况|条件)"
+DOUBT = r"不符|不一致|冲突|不同|未核|待核|是否|不能|无法|没有|[?？]"
+
+
+def addressed_in_request(quote, *, omit_segments=False, units=False, conditions=False, no_suffix=False):
+    """True when the copied request states each requested decision itself, not only a general instruction."""
+    sentences = [s for s in re.split(r"[。！？!?；;\n]+", unicodedata.normalize("NFKC", quote or "")) if s.strip()]
+    def stated(topic, finding):
+        return any(re.search(topic, clause) and re.search(finding, clause) and not re.search(DOUBT, clause)
+                   for sentence in sentences for clause in re.split(r"[,，]", sentence))
+    wanted = []
+    if omit_segments:
+        wanted.append(any(re.search(SEGMENT_TOPIC, s) and re.search(OMISSION, s) for s in sentences))
+    if units:
+        wanted.append(stated(UNIT_TOPIC, UNIT_FINDING))
+    if conditions:
+        wanted.append(stated(CONDITION_TOPIC, CONDITION_FINDING))
+    if no_suffix:
+        wanted.append(stated(SUFFIX_TOPIC, SUFFIX_FINDING))
+    return bool(wanted) and all(wanted)
+
+
+def reply_hint(key, effect, *, requires_program=False, qid="", choice=None):
+    """Tell the agent what the reviewer still has to say for this particular choice."""
+    effect = effect if isinstance(effect, dict) else {}
+    if key.startswith("src:spec:"):
+        need = "审核人确认所供规范适用于本任务，例如“已核对，规范适用于本任务”"
+    elif key.startswith("src:verify:"):
+        need = "审核人确认测试数据属于本批，例如“已核对原始记录，数据属于本批”"
+    elif key.startswith(VALUE_QUESTIONS):
+        need = "审核人说明该值的含义或填法，例如“1 表示通过”或“按原始实测值填写”；无法说明时选“留空”"
+    elif requires_program and "map" in effect and effect["map"] is None:
+        need = "审核人说明缺少测试程序清单（段序依据）时如何处理，例如“缺少段序的实测值留空”；有清单时用 --evidence 附上"
+    elif effect.get("units"):
+        need = "审核人确认实测单位，例如“已核对单位，实测单位为 mV”"
+    elif effect.get("conditions"):
+        need = "审核人确认实际测试工况，例如“已核对，实际工况为中间电压”"
+    elif effect.get("no_suffix") == "keep":
+        need = "审核人确认未注明条件的测试项也属于所选工况"
+    else:
+        need = "审核人对本题的明确答复"
+    pick = "“%s 选 %d”" % (qid, choice) if qid and choice else "题号和选项"
+    return "需要%s，或由审核人直接回复%s；委托中的一般要求不能代替本题的核对结果" % (need, pick)
+
+
 def numbered_reply(words, refs, choice, multiple=False):
     selected = re.findall(r"(?<![a-z0-9])([qb]\d+)\s*[=:选]\s*([0-9]+)(?![0-9])", words)
     if selected:
@@ -183,8 +236,13 @@ def needs_reviewer_reply(key, effect, task, quote, *, requires_program=False, re
     # Accept a pre-existing explicit review statement. A generic instruction is already in the job.
     if omit_segments:
         explicit = ("没有清单时留空", "缺少清单时留空", "未测项留空", "省略这些段")
+        if addressed_in_request(quote, omit_segments=True):
+            return False
     elif context:
         explicit = ("已核对单位", "实测单位为", "原始单位为", "实际工况为", "实际测试条件", "均在", "下测得")
+        if addressed_in_request(quote, units=bool(effect.get("units")), conditions=bool(effect.get("conditions")),
+                                no_suffix=effect.get("no_suffix") == "keep"):
+            return False
     else:
         explicit = ("已复核", "已核对", "已核实")
     return not any(word in plain for word in explicit)

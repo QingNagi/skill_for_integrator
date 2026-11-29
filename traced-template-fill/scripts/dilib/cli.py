@@ -27,7 +27,8 @@ from .draft_review import check_with_office, pending, run_selfcheck, write_repor
 from .input_paths import cmd_find, expand_pattern, join_paths, split_paths
 from .job import Job
 from .handoff import draft_lock
-from .workflow import ask_form, plan_result, planned_text, review_excerpts, review_references, review_summary, timed
+from .workflow import (ask_form, delivery_message, plan_result, planned_text, review_excerpts, review_items,
+                       review_references, review_summary, timed)
 from .manual_ops import record_ops, validate_ops
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -253,12 +254,24 @@ def _src_list(a):
     return srcs
 
 
+def register_evidence(job, path):
+    """Attach a test program list before the first plan, so its declarations settle questions in round one."""
+    _, attachment = evidence.program_answers([], [], path, job=job)
+    answers = job.read("answers.json", {}) or {}
+    answers["_program_manifest"] = dict(fp=job.fingerprint(files_only=True), rule_sha256=evidence.rule_pack(job)["sha256"],
+                                        **{k: v for k, v in attachment.items() if k != "effects"})
+    job.write("answers.json", answers)
+
+
 def cmd_new(a):
     with timed("parse"):
         job = Job.create(a.target, _src_list(a), task=a.task or "", out_root=a.out, name=a.name, profile=a.profile,
                      formats=[f for f in (a.format or "").split(",") if f], test_rules=getattr(a, "test_rules", None))
     out("已建立任务：%s" % job.dir)
     out("源文件：" + "；".join("%s=%s" % (s["alias"], s["path"]) for s in job.data["sources"]))
+    if getattr(a, "evidence", None):
+        register_evidence(job, a.evidence)
+        out("已登记测试程序清单：%s" % a.evidence)
     if getattr(a, "draft", False):
         return generate_draft(job, stop_if_unmapped=True)
     if a.plan and getattr(a, "json", False):
@@ -395,6 +408,16 @@ def cmd_answer(a, *, confirmation=None):
     multiple = getattr(a, "multiple_protected", False) or sum(
         protected_question(byid[i]["key"]) for i in protected_ids if i in byid) > 1
     selected_ids = set()
+    rejected, accepted, by_evidence = [], [], []
+    # Labels declared by the registered program list are settled by it. A blanket "leave blank / not yet
+    # matched" choice for such a label must not override that evidence (common when answering every
+    # question listed in the first round while attaching the list in the same submission).
+    settled = set()
+    if answers.get("_program_manifest"):
+        try:
+            settled = set(evidence.manifest_answers(answers["_program_manifest"], qs))
+        except DIError:
+            settled = set()
     for item in items:
         if "=" not in item:
             raise DIError("格式应为 Q1=2，收到：%s" % item)
@@ -440,6 +463,11 @@ def cmd_answer(a, *, confirmation=None):
                     opt = q["options"][selected_value]
                     idx = [selected_value]
                     rec.update(effect=opt["effect"], label=opt["label"], choice=idx)
+        if q["key"] in settled and not (attachment and qid in attachment["effects"]) and (
+                idx == [0] or (isinstance(rec["effect"], dict) and rec["effect"].get("await_evidence"))):
+            by_evidence.append(qid)
+            out("%s 由测试程序清单的声明处理，不按“%s”登记" % (qid, short(rec["label"], 30)))
+            continue
         if qid in sheet_metadata:
             rec["evidence"] = sheet_metadata[qid]
         if attachment and qid in attachment["effects"]:
@@ -452,15 +480,19 @@ def cmd_answer(a, *, confirmation=None):
             rec.update(effect=current["effect"], evidence=current["evidence"])
         unresolved_value = q["key"].startswith(VALUE_QUESTIONS) and rec["effect"].get("free")
         if unresolved_value or (confirmation is None and not rec.get("evidence")):
-            from .decisions import needs_reviewer_reply
+            from .decisions import needs_reviewer_reply, reply_hint
             choice = idx[0] + 1 if idx and len(idx) == 1 else None
             if unresolved_value or needs_reviewer_reply(q["key"], rec["effect"], job.data.get("task"), quote,
                                     requires_program=q.get("requires_program", False), refs=(qid, rec.get("quoted_id")),
                                     choice=choice, multiple=multiple):
-                reason = "%s 需审核人就当前问题补充核对结果；请展示待答题并等待回复，本次提交尚未登记。" % qid
-                out(reason)
-                return dict(plan_result(job, {"questions": qs}), reason=reason)
+                # Register the other answers of this submission; report exactly what this one still lacks.
+                missing = reply_hint(q["key"], rec["effect"], requires_program=q.get("requires_program", False),
+                                     qid=qid, choice=choice)
+                rejected.append({"id": qid, "topic": q["topic"], "answer": rec["label"], "missing": missing})
+                out("%s 未登记：%s" % (qid, missing))
+                continue
         answers[q["key"]] = rec
+        accepted.append(qid)
         if quote:
             rec["source"] = "confirm_cli" if confirmation is not None else "agent_relay"
             rec["user_quote"] = quote
@@ -470,6 +502,13 @@ def cmd_answer(a, *, confirmation=None):
         out("%s ← %s" % (qid, short(rec["label"], 80)))
         if a.remember and q["key"].startswith("td:") and isinstance(rec["effect"], dict) and not rec["effect"].get("free"):
             remembered[q["key"]] = {"effect": rec["effect"], "label": rec["label"]}
+    reason = None
+    if rejected:
+        reason = "；".join("%s 未登记（%s）" % (r["id"], r["missing"]) for r in rejected)
+        if not accepted and not attachment:
+            out("本次提交没有登记任何回答。")
+            return dict(plan_result(job, {"questions": qs}), rejected=rejected,
+                        reason=reason + "。本次提交没有登记任何回答，请只就上述题目向用户补问。")
     if decisions:
         action = "confirm" if confirmation is not None else ("answer --remember" if a.remember else "answer")
         record_decision(job, action, quote, source="confirm_cli" if confirmation is not None else "agent_relay",
@@ -486,15 +525,20 @@ def cmd_answer(a, *, confirmation=None):
         for q in free:
             out("  %s %s → “%s”" % (q["id"], short(q["question"], 60), answers[q["key"]]["text"]))
     if getattr(a, "draft", False):
-        return generate_draft(job, plan=plan, stop_if_unmapped=True)
-    if pend:
-        out("\n仍有 %d 个问题未回答：%s" % (len(pend), "、".join(q["id"] for q in pend)))
-        nxt("继续回答：%s answer \"%s\" ..." % (PY, job.dir))
+        result = generate_draft(job, plan=plan, stop_if_unmapped=True)
     else:
-        nxt("生成草稿：%s draft \"%s\"" % (PY, job.dir))
-
-
-    return plan_result(job, plan)
+        if pend:
+            out("\n仍有 %d 个问题未回答：%s" % (len(pend), "、".join(q["id"] for q in pend)))
+            nxt("继续回答：%s answer \"%s\" ..." % (PY, job.dir))
+        else:
+            nxt("生成草稿：%s draft \"%s\"" % (PY, job.dir))
+        result = plan_result(job, plan)
+    if by_evidence:
+        result = dict(result, settled_by_evidence=by_evidence)
+    if rejected:
+        result = dict(result, rejected=rejected, accepted=accepted,
+                      reason=reason + "。其余回答已登记，请只就上述题目向用户补问。")
+    return result
 
 
 def cmd_set(a):
@@ -702,11 +746,17 @@ def generate_draft(job, *, defaults=False, check=False, raw_snapshot=False, disc
             "structure": "incomplete" if checked is None else "failed" if checked.has_errors() else "passed",
             "verification": delivery_check, "review_summary": review_summary(report, unv),
             "warnings": list(dict.fromkeys(report["warnings"] + warns))}
-    if not result["warnings"] and not any((unread, unv, result["stale"], result["unfilled"])) and result["structure"] == "passed":
+    # Notes such as the sample correspondence and template fields left blank as requested are reported in the
+    # message; only flagged warnings and unresolved items ask the recipient to check something.
+    flagged = [w for w in result["warnings"] if "⚠" in w]
+    if not (unread or unresolved_count or result["stale"] or flagged) and result["structure"] == "passed":
         result["next_action"] = "deliver_draft"
     else:
         refs = review_references(report)
-        result.update(next_action="review_then_deliver", review_refs=refs, review_excerpts=review_excerpts(job, refs))
+        result.update(next_action="review_then_deliver", review_refs=refs, review_excerpts=review_excerpts(job, refs, report))
+    result["review_items"] = review_items(job, report)
+    result["task_complete"] = result["structure"] == "passed"
+    result["message"] = delivery_message(result, ver)
     if result["structure"] != "passed":
         result.update(status="blocked", next_action="resolve_blockers", reason="草稿已保存，结构自检失败或未完成，请核对审核报告。")
     return result
@@ -952,6 +1002,7 @@ def main(argv=None):
         s.add_argument("--plan", action="store_true", help="建立后立即规划")
         if name == "run":
             s.add_argument("--draft", action="store_true", help="直接生成审核草稿；有待确认问题时列出选项并暂停")
+            s.add_argument("--evidence", metavar="文件", help="用户提供的测试程序清单（CSV/XLSX），建立任务时一并登记")
         s.add_argument("--lines", type=int, default=40)
         s.add_argument("--depth", type=int, default=2)
         s.set_defaults(fn=fn)

@@ -105,6 +105,11 @@ def changed_deliveries(jobs, state):
     return changed
 
 
+JOB_ONLY = ("questions", "all_questions", "question_groups", "suggested_answers", "suggested_args", "needs_user",
+            "message", "review_refs", "review_excerpts", "task_complete", "rejected", "accepted",
+            "settled_by_evidence")
+
+
 def advance(jobs, state, path, draft, blocked, replanned=(), *, _authority=None):
     from . import cli
     pairs, results = [], []
@@ -126,7 +131,13 @@ def advance(jobs, state, path, draft, blocked, replanned=(), *, _authority=None)
                     write_json(path, state)
             else:
                 result = plan_result(job, plan)
-        results.append({k: v for k, v in result.items() if k not in ("questions", "all_questions", "question_groups")})
+        row = {k: v for k, v in result.items() if k not in JOB_ONLY}
+        if row.get("status") in ("draft_ready", "needs_answers", "planned"):
+            # The batch-level next_action decides what to do; single-task instructions would contradict it.
+            row.pop("next_action", None)
+            if row["status"] == "draft_ready":
+                row["review_required"] = result.get("next_action") == "review_then_deliver"
+        results.append(row)
         results[-1].update(id="J%d" % i, template=job.data["target"]["path"],
                            sources=[s["path"] for s in job.data["sources"]])
     items = find_questions(pairs, state)
@@ -155,6 +166,10 @@ def advance(jobs, state, path, draft, blocked, replanned=(), *, _authority=None)
     summary.update(total=len(results), drafts=ready, blocked=sum(r["status"] == "blocked" for r in results))
     response = {"status": status, "next_action": action, "batch": str(path), "jobs": results, "pending": len(items),
                 "questions": forms[:4], "all_questions": forms, "summary": summary}
+    if items:
+        from .suggestions import suggest_batch
+        response.update(suggest_batch(path, items, pairs))
+    response["task_complete"] = status == "draft_ready"
     if status == "draft_ready":
         from .batch_delivery import write_delivery
         delivery = write_delivery(path, jobs, results)

@@ -49,7 +49,10 @@ class BlindVariants(unittest.TestCase):
             step = run("run", listing, "--out", root / "output", "--draft")
             self.assertEqual(step["status"], "needs_answers")
             batch = step["batch"]
-            self.assertEqual(len(step["all_questions"]), 2)
+            headers = [q["header"] for q in step["all_questions"]]
+            # 1.4.0 lists the follow-up questions with the two source checks in the first round.
+            self.assertEqual(headers.count("来源核对"), 2)
+            self.assertGreater(len(headers), 2)
             for _ in range(4):
                 if step["status"] == "draft_ready":
                     break

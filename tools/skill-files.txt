@@ -58,6 +58,7 @@ scripts/dilib/safe_xml.py
 scripts/dilib/sanitize.py
 scripts/dilib/selfcheck.py
 scripts/dilib/source_queries.py
+scripts/dilib/suggestions.py
 scripts/dilib/tablemap.py
 scripts/dilib/target.py
 scripts/dilib/testdata.py

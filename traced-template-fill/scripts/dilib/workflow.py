@@ -96,18 +96,33 @@ def review_summary(report, unresolved):
             "hold_reasons": [{"reason": s, "count": n} for s, n in holds.items()]}
 
 
-def review_excerpts(job, references):
-    """Read the selected original cells from the same source models used for this draft."""
-    from .common import DIError
-    from .content import parse_ref, render_block, render_sheet
+def review_entries(report):
+    """Filled or held measurements whose source cell needs a human look."""
+    rows = [*(report or {}).get("fills", []), *(report or {}).get("held_measurements", [])]
+    return [row for row in rows if row.get("check") and "!" in row.get("source", "")]
 
+
+def review_excerpts(job, references, report=None):
+    """Read the selected original cells from the same source models used for this draft.
+    Sheet cells come with their header row and row labels (parameter, unit, condition)."""
+    from .common import DIError
+    from .content import parse_ref, render_block, render_cell_context, render_sheet
+
+    context = {}
+    for row in review_entries(report):
+        for part in row["source"].split(";"):
+            context.setdefault(part.strip(), row)
     excerpts = []
     for reference in references:
         alias, address = parse_ref(reference)
         model = job.model(alias)
         try:
             if model.m["type"] == "xlsx":
-                value = render_sheet(model, address, cell_chars=None)
+                row = context.get(reference, {})
+                try:
+                    value = render_cell_context(model, address, row.get("header_row"), row.get("label_col"))
+                except (DIError, ValueError, IndexError, KeyError, TypeError):
+                    value = render_sheet(model, address, cell_chars=None)
             else:
                 value = render_block(model, address, full=True)
         except (DIError, ValueError, IndexError) as exc:
@@ -117,15 +132,86 @@ def review_excerpts(job, references):
     return excerpts
 
 
+def review_items(job, report, limit=12):
+    """One self-contained line of facts per place the recipient should check."""
+    import re
+    from .content import parse_ref, sheet_cell_context
+    items = []
+    for row in review_entries(report):
+        ref = row["source"].split(";")[0].strip()
+        item = {"target": row.get("target", ""), "parameter": row.get("symbol", ""),
+                "sample": str(row.get("target_sample") or row.get("source_sample") or ""), "source": ref,
+                "source_value": str(row.get("raw", "")), "written": row.get("value", ""), "reason": row["check"]}
+        try:
+            alias, address = parse_ref(ref)
+            model = job.model(alias)
+            if model.m["type"] == "xlsx":
+                cells = sheet_cell_context(model, address, row.get("header_row"), row.get("label_col"))["cells"]
+                labels = cells[0]["row"] if cells else {}
+                item["row_labels"] = labels
+                for name, value in labels.items():
+                    if "单位" in name:
+                        item["unit"] = value
+                    elif re.search("条件|工况", name):
+                        item["condition"] = value
+        except Exception:  # The excerpt is advisory; the report keeps the authoritative record.
+            pass
+        items.append(item)
+    for stale in (report or {}).get("stale", []):
+        items.append({"target": stale.get("cell", ""), "parameter": stale.get("param", ""), "sample": stale.get("sample", ""),
+                      "source": "", "source_value": "", "written": stale.get("text", ""), "kind": "stale",
+                      "reason": stale.get("why") or "模板原有值，本批未核"})
+    return items[:limit]
+
+
+def describe_item(item):
+    where = item["source"].split(":", 1)[-1] if item.get("source") else ""
+    extra = "，".join(x for x in (item.get("unit"), item.get("condition")) if x)
+    origin = "源表 %s 为 %s%s，" % (where, item.get("source_value", ""), "（%s）" % extra if extra else "") if where else ""
+    if item.get("kind") == "stale":
+        action = "保留模板原值“%s”" % short(item.get("written", ""), 20)
+    else:
+        action = "已填 %s" % item["written"] if item.get("written") else "已留空"
+    head = " ".join(x for x in (item.get("parameter"), "样品%s" % item["sample"] if item.get("sample") else "") if x)
+    return "%s：%s%s；%s（目标格 %s）" % (head or item.get("target", ""), origin, item.get("reason", ""), action, item.get("target", ""))
+
+
+def delivery_message(result, version=None):
+    """Text the agent can pass on as is: where the files are, what was filled and what to check."""
+    summary = result.get("review_summary", {})
+    lines = ["草稿%s已生成：%s" % (" v%d " % version if version else "", result["draft"]),
+             "审核报告：%s" % result["report"],
+             "来源快照：%s（批注里的原文链接指向这里，请与草稿一起保留）" % result["snapshots"]]
+    holds = "；".join("%s %d 格" % (h["reason"], h["count"]) for h in summary.get("hold_reasons", []))
+    lines.append("实测已填 %d 格，留空 %d 格%s。" % (summary.get("measurement_fills", 0), summary.get("measurement_holds", 0),
+                                                 "（%s）" % holds if holds else ""))
+    items = result.get("review_items") or []
+    if items:
+        lines.append("请重点核对以下 %d 处：" % len(items))
+        lines.extend("%d. %s" % (i, describe_item(item)) for i, item in enumerate(items, 1))
+    lines.append("未填 %d 项，待核 %d 项，原有值未核 %d 项，未读取 %d 项，明细见审核报告。" % (
+        result.get("unfilled", 0), result.get("unverified", 0), result.get("stale", 0), result.get("unread", 0)))
+    lines.append("可直接在草稿中修改或加批注，保存后告诉我“按批注修改”或“确认定稿”。")
+    return "\n".join(lines)
+
+
 def plan_result(job, plan):
     remaining = [q for q in plan["questions"] if not q.get("answered")]
     ids = {q["key"]: q["id"] for q in remaining}
     groups = {}
+    shown = []
     for q in remaining:
         parent = ids.get(q.get("conditional_on"))
         if parent:
             groups.setdefault(parent, []).append(q["id"])
-    return {"status": "needs_answers" if remaining else "planned", "question_groups": groups, "job": job.dir,
-            "next_action": "ask_user" if remaining else "draft",
-            "pending": len(remaining), "questions": ask_form(remaining[:4]), "all_questions": ask_form(remaining, full=True),
-            "details": job.p("questions.md")}
+            if q.get("preview"):
+                q = dict(q, question="（%s 确认后生效，可一并回答）%s" % (parent, q["question"]))
+        shown.append(q)
+    result = {"status": "needs_answers" if remaining else "planned", "question_groups": groups, "job": job.dir,
+              "next_action": "ask_user" if remaining else "draft",
+              "pending": len(remaining), "questions": ask_form(shown[:4]), "all_questions": ask_form(shown, full=True),
+              "details": job.p("questions.md")}
+    if remaining and hasattr(job, "data"):
+        from .suggestions import suggest
+        result.update(suggest(job, remaining))
+    return result

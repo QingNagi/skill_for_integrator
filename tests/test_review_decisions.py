@@ -62,9 +62,11 @@ class ReviewDecisionsTests(unittest.TestCase):
                        "options": [{"label": "留空", "effect": {prop: False}}, {"label": "确认", "effect": {prop: True}}],
                        "input_fp": self.job.fingerprint(), "recommended": 0, "answered": False})
         self.job.write("questions.json", qs)
-        for quote in (paraphrase, "已确认所供规范适用于本任务；请把 B.xlsx 的数据填入记录。", "是", "Yes", "选2"):
+        # Each source check is judged on its own; test_answer_flow covers a reply that settles only one of them.
+        for quote in (paraphrase, "是", "Yes", "选2"):
             result = json.loads(self.invoke("answer", self.job.dir, "Q1=2", "Q2=2", "--user-quote", quote, "--draft", "--json"))
             self.assertEqual(result["status"], "needs_answers")
+            self.assertEqual([item["id"] for item in result["rejected"]], ["Q1", "Q2"])
             self.assertFalse(self.job.read("answers.json"))
             self.assertFalse(Path(self.job.p("decisions.jsonl")).exists())
             self.assertFalse(self.job.drafts())

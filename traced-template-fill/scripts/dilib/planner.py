@@ -19,7 +19,9 @@ from .read_docx import HEAD_PATTERNS
 from .target import analyze
 
 DOC_WORDS = ["研制任务书", "任务书", "产品定义书", "定义书", "详细规范", "规范", "说明书", "数据手册", "手册", "测试报告",
-             "试验报告", "报告", "验证记录", "记录", "大纲", "方案", "细则", "测试数据", "数据表", "datasheet"]
+             "试验报告", "报告", "验证记录", "记录", "大纲", "方案", "细则", "测试数据", "数据表", "datasheet",
+             "测试规程", "试验规程", "检验规程", "操作规程", "规程", "技术条件", "作业指导书", "指导书"]
+BOOK_TITLE = re.compile(r"《([^《》]{1,80})》")
 FILLER = ["中的", "里的", "当中", "查看", "参看", "参考", "参见", "详见", "依据", "根据", "摘抄", "摘录", "引用", "填写",
           "章节", "部分内容", "相关内容", "内容", "相关", "有关", "部分", "中", "的", "见"]
 CN_NUM = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
@@ -145,6 +147,7 @@ class Planner(TablePlanningMixin):
         self.row_shift = {}
         self.missing_regions = []
         self.stale = []  # 目标里原有值、本批没有对应数据/未核对的格
+        self._previewing = False
 
     # ------------------------------------------------------------ 工具
     def oid(self):
@@ -234,9 +237,39 @@ class Planner(TablePlanningMixin):
             self.report_sections()
         self.check_unread()
         self.check_ocr()
+        if not self._previewing:
+            # Specification and batch checks gate the measurement plan: list what follows them now.
+            self.preview_followups()
         self.report['stale'] = self.stale
         return {"ops": self.ops, "questions": self.questions, "summary": self.summary, "report": self.report,
                 "rules": self.rules}
+
+    def preview_followups(self):
+        """List the questions that follow a pending source check, so the reviewer can answer them in the same turn.
+        They are planned as if the check were confirmed and only take effect after it is."""
+        gates = [q for q in self.questions if q["key"].startswith(("src:spec:", "src:verify:"))]
+        if not gates:
+            return
+        assumed = dict(self.answers)
+        for q in gates:
+            option = next((o for o in q["options"] if o["effect"].get("ok") is True or o["effect"].get("applicable") is True), None)
+            if option:
+                assumed[q["key"]] = {"effect": option["effect"], "label": option["label"]}
+        shadow = Planner(self.job, answers=assumed, aliases=self.aliases, manual_ops=self.manual,
+                         rules_override=self.rules_override)
+        shadow._previewing = True
+        try:
+            questions = shadow.run()["questions"]
+        except Exception as exc:  # The preview is advisory; the questions return after the check.
+            self.summary.append("后续问题预览未完成（%s），来源核对后会继续提问" % type(exc).__name__)
+            return
+        known = {q["key"] for q in self.questions}
+        parents = [q["key"] for q in gates]
+        for q in questions:
+            if q["key"] in known or q["key"].startswith(("src:spec:", "src:verify:")):
+                continue
+            self.questions.append(dict(q, conditional_on=q.get("conditional_on") or parents[-1], requires=parents, preview=True))
+            known.add(q["key"])
 
     def check_unread(self):
         '''源文件里有没读到的内容（扫描页/无文本层等）：“没找到”不等于“没有”，必须问清并登记，定稿前拦截。'''
@@ -483,7 +516,7 @@ class Planner(TablePlanningMixin):
     # ================================================================= 配方：章节摘抄
     def parse_requirement(self, text):
         docs = self.doc_sources()
-        hits = []
+        hits = [(m.start(), m.end(), m.group(1).strip()) for m in BOOK_TITLE.finditer(text)]
         for wd in sorted(DOC_WORDS, key=len, reverse=True):
             for m in re.finditer(re.escape(wd), text):
                 if any(h[0] <= m.start() < h[1] for h in hits):
@@ -506,14 +539,16 @@ class Planner(TablePlanningMixin):
             best = 0
             for a in docs:
                 names = " ".join(self.src_names(a))
-                sc = 1.0 if wd in names else max(sim(wd, n) for n in self.src_names(a) if n)
+                stems = [n for n in self.src_names(a) if len(n) >= 2]
+                sc = 1.0 if wd in names else 0.95 if any(n in wd for n in stems) else max(sim(wd, n) for n in self.src_names(a) if n)
                 if sc > best:
                     best, alias = sc, a
             if best < 0.6:
                 alias = None
             clauses.append({"doc": wd, "alias": alias, "text": seg})
         for c in clauses:
-            seg = re.sub(r"第\s*[一二三四五六七八九十\d]+\s*(部分|章|节|项|条|点)", " ", c["text"])   # 序号单独处理
+            seg = BOOK_TITLE.sub(" ", c["text"])    # 书名号里是文件名，不作检索词
+            seg = re.sub(r"第\s*[一二三四五六七八九十\d]+\s*(部分|章|节|项|条|点)", " ", seg)   # 序号单独处理
             for f in FILLER:
                 seg = seg.replace(f, " ")
             kws = [k.strip() for k in re.split(r"[、，,；;和及与/\s]+|以及", seg) if k.strip()]
@@ -521,9 +556,25 @@ class Planner(TablePlanningMixin):
             c["keywords"] = [k for k in kws if not re.match(r"^第.+(部分|章|节|项|条)$", k) and len(k) >= 2]
         return clauses
 
+    def doc_titles(self, md):
+        """Normalized titles of the document itself. Only text that names a document type counts, so
+        the first chapter of a document without a title paragraph is never taken for its title."""
+        def kind(text):
+            return any(w in text for w in DOC_WORDS)
+        candidates = [md.m.get("title") or "", re.sub(r"\.\w+$", "", md.m.get("name", ""))]
+        first = next((b for b in md.m.get("blocks", []) if b["t"] == "p" and (b.get("text") or "").strip()), None)
+        if first and len(first["text"].strip()) <= 40:
+            candidates.append(first["text"])
+        titles = set()
+        for text in candidates:
+            if kind(text):
+                titles.update({norm_text(text), norm_text(clean_title(text))})
+        return {t for t in titles if len(t) >= 2}
+
     def find_in(self, alias, kw, ordinal=None):
         md = self.src[alias]
-        secs = md.sections()
+        titles = self.doc_titles(md)
+        secs = [s for s in md.sections() if norm_text(clean_title(s["title"])) not in titles and norm_text(s["title"]) not in titles]
         if ordinal:
             numbered = [s for s in secs if leading_number(s["title"]) is not None]
             if numbered:
@@ -543,7 +594,8 @@ class Planner(TablePlanningMixin):
         if best and best["score"] >= 0.9:
             return best
         for b in md.m.get("blocks", []):
-            if b["t"] == "p" and 2 <= len(b["text"].strip()) <= 30 and kw in b["text"] and not b.get("cap"):
+            if (b["t"] == "p" and 2 <= len(b["text"].strip()) <= 30 and kw in b["text"] and not b.get("cap")
+                    and norm_text(b["text"]) not in titles and norm_text(clean_title(b["text"])) not in titles):
                 sec = None
                 for s in secs:
                     if b["id"] in s["blocks"] and (sec is None or s.get("depth", 0) >= sec.get("depth", 0)):
@@ -623,6 +675,8 @@ class Planner(TablePlanningMixin):
         replaced = {o["anchor"] for o in self.manual if o.get("op") == "add_section" and o.get("mode") == "replace"}
         for s in self.an.get("sections", []):
             if not s["empty"] or s["start"] in replaced:     # 已由人工指定替换的章节不再自动规划
+                if s["requirements"] and not s["empty"] and s["start"] not in replaced:
+                    self.note_skipped(s, "目标章节已有内容，没有覆盖；需要替换时用 add-section --replace")
                 continue
             reqs = [q["text"] for q in s["requirements"]]
             req = "；".join(reqs) if reqs else clean_title(s["title"])
@@ -679,6 +733,7 @@ class Planner(TablePlanningMixin):
                         effs = eff if isinstance(eff, list) else [eff]
                         uses = [e["use"] for e in effs if isinstance(e, dict) and e.get("use")]
                         if not uses:
+                            self.note_skipped(s, "“%s”按回答跳过" % (kw if kw != "__ord__" else "第%d部分" % ordv))
                             continue
                         dn = self.default_note(eff)
                         for u in uses:
@@ -714,6 +769,9 @@ class Planner(TablePlanningMixin):
                     uniq.append(p)
             picks = uniq
             if not picks:
+                waiting = any(q["key"].startswith(("sec:find:%s:" % s["id"], "sec:missing:%s:" % s["id"])) for q in self.questions)
+                if not waiting:
+                    self.note_skipped(s, "没有找到可摘抄的来源（要求：%s）" % short(req, 30))
                 continue
             # 相邻章节/空章节询问
             for p in list(picks):
@@ -807,6 +865,14 @@ class Planner(TablePlanningMixin):
         for s in self.an.get("sections", []):
             if s["empty"] or s["requirements"]:
                 self.ops.append({"id": self.oid(), "op": "format_heading", "block": s["start"]})
+
+    def note_skipped(self, section, why):
+        """A target section left without excerpt is reported instead of silently dropped."""
+        text = "目标章节“%s”未摘抄：%s" % (short(section["title"], 30), why)
+        if text not in self.report["unfilled"]:
+            self.report["unfilled"].append(text)
+            self.report.setdefault("skipped_sections", []).append(
+                {"section": section["title"], "anchor": section["start"], "why": why})
 
     def report_sections(self):
         """根据实际写入的章节登记来源，含人工追加和替换后的内容。"""
