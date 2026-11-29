@@ -23,7 +23,7 @@ metadata:
 
 ## Instructions · 从接件到交付
 
-用户已提供批量清单和原话文件时，直接用项目入口运行 `DI batch run 清单.json --task-file 原话.txt --draft --json`。清单里的来件由技能读取，深目录也按清单路径交给工具。在 Windows 的 Git Bash 里，项目入口可用 `bash .claude/skills/traced-template-fill/run.sh`。
+用户已提供批量清单和原话文件时，直接用项目入口运行 `DI batch run 清单.json --task-file 原话.txt --draft --json`。清单里的来件由技能读取，深目录也按清单路径交给工具。Windows Git Bash 使用本技能目录内的 `run.sh`。
 
 1. 原样传入本次要求，包括用户已经明确的样品、工况、精度和留空条件。单模板每个来源传一个 `-s`。多模板使用下面的批量入口。
 

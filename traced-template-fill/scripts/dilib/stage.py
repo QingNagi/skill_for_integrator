@@ -212,8 +212,8 @@ def _roots():
     roots = []
     if os.name == "nt" and (local := os.environ.get("LOCALAPPDATA")):
         roots.append(os.path.join(local, "Temp"))
-    elif os.name != "nt":
-        roots.append("/tmp")
+    elif os.name != "nt" and (runtime := os.environ.get("XDG_RUNTIME_DIR")):
+        roots.append(runtime)
     try:
         roots.append(tempfile.gettempdir())
     except OSError:
