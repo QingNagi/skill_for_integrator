@@ -159,9 +159,12 @@ def build(out, tag, plat, vendor=None):
 
 
 def installers(stage, tag):
-    for template, filename in (("deploy-install.sh", "install.sh"), ("deploy-install.ps1", "install.ps1"), ("deploy.py", "deploy.py")):
+    for template, filename in (("deploy-install.sh", "install.sh"), ("deploy-install.ps1", "install.ps1"),
+                               ("deploy-install.cmd", "install.cmd"), ("deploy.py", "deploy.py")):
         script = stage / filename
         content = (Path(HERE) / "offline" / template).read_text("utf-8").replace("@TAG@", tag)
+        if filename.endswith(".cmd"):
+            content = content.replace("\r\n", "\n").replace("\n", "\r\n")   # cmd.exe expects CRLF
         script.write_bytes(content.encode("utf-8"))
         if filename.endswith(".sh"):
             script.chmod(0o755)

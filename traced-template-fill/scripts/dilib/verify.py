@@ -409,38 +409,111 @@ def _orphans(plan, res):
 
 
 # ----------------------------------------------------------------------- 草稿回读
+def _top_blocks(blocks):
+    return [b for b in blocks if b.get('t') in ('p', 'tbl') and 'in' not in b]
+
+
+def _signature(b):
+    if b['t'] == 'tbl':
+        first = sorted((c for c in b.get('cells', []) if c['r'] == 0), key=lambda c: c['c'])
+        return ('tbl', norm_text(' '.join(c['text'] for c in first)))
+    return ('p', norm_text(b.get('text') or ''))
+
+
+def align_blocks(template_blocks, draft_blocks):
+    """Map template block ids to draft block ids by content order. Inserted sections and rows shift the
+    numbering of everything after them, so ids alone cannot be compared."""
+    import difflib
+    a, b = _top_blocks(template_blocks), _top_blocks(draft_blocks)
+    matcher = difflib.SequenceMatcher(None, [_signature(x) for x in a], [_signature(x) for x in b], autojunk=False)
+    mapping = {}
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == 'equal' or (tag == 'replace' and i2 - i1 == j2 - j1):
+            for k in range(i2 - i1):
+                if a[i1 + k]['t'] == b[j1 + k]['t']:
+                    mapping[a[i1 + k]['id']] = b[j1 + k]['id']
+    return mapping, b
+
+
+def _template_text(template, cid, shifts):
+    """Original template text for a planned cell id; rows added by the plan have no original text."""
+    block, _, rest = cid.partition('.')
+    if block in shifts and rest.startswith('R'):
+        row = int(rest[1:].split('.', 1)[0])
+        after, count = shifts[block]
+        if after < row <= after + count:
+            return ''
+        if row > after + count:
+            cid = '%s.R%d.%s' % (block, row - count, rest.split('.', 1)[1])
+    original = template.get(cid) if template is not None else None
+    return None if original is None else original['text']
+
+
 def _readback(plan, draft, res, template=None):
     '''草稿回读：计划写入的格子，草稿里真的是这个值（写入失败、被后面的操作覆盖都会暴露）。
-    计划里有加行或插入章节时块编号会整体移位，无法按编号回读：登记在 notes 里，来源回查照常进行。'''
-    kinds = {o['op'] for o in plan['ops']}
-    if kinds & {'add_rows', 'insert_section'}:
-        res['notes'].append('计划含加行/插入章节，块编号会移位，草稿回读已跳过')
-        return
+    计划里有加行或插入章节时，先按内容把模板块与草稿块对齐，再按对齐后的编号回读；插入的摘录逐段回读。'''
+    ops = plan['ops']
+    shifts = {o['table']: (o['after_row'], o['count']) for o in ops if o['op'] == 'add_rows'}
+    sections = [o for o in ops if o['op'] == 'insert_section']
     from .workflow import planned_text
-    want = planned_text(plan['ops'])
+    want = planned_text(ops)
     for item in plan.get('report', {}).get('held_measurements', []):
-        cid = item['target']
-        original = template.get(cid) if template is not None else None
+        original = _template_text(template, item['target'], shifts)
         if original is not None:
-            want.setdefault(cid, original['text'])
+            want.setdefault(item['target'], original)
     # Unmapped measurements have no entry in held_measurements. Also verify that
     # these stayed blank or retained the exact text already in the template.
     for cid, original in plan.get('report', {}).get('measurement_targets', {}).items():
         want.setdefault(cid, original)
-    if not want:
+    if not want and not sections:
         return
+    shifted = bool(shifts or sections)
     try:
         from .finalize import texts_by_id
         got = dict(texts_by_id(draft))
+        mapping, top = {}, []
+        if shifted:
+            from .read_docx import DocxReader
+            blocks = DocxReader(draft).read()['blocks']
+            mapping, top = align_blocks(template.m.get('blocks', []) if template is not None else [], blocks)
     except Exception as e:      # 回读不了不等于没问题：登记并拦截，不静默跳过
         _bad(res, '草稿回读', '草稿没能回读核对（%s），写入是否成功没有验证' % short(str(e), 60))
         return
-    res['readback'] = len(want)
+    checked = 0
     for cid, text in want.items():
-        if cid not in got:
+        block, sep, rest = cid.partition('.')
+        actual = mapping.get(block, block) + sep + rest if shifted else cid
+        checked += 1
+        if actual not in got and cid in got and got[cid].strip() == text.strip():
+            continue
+        if actual not in got:
             _bad(res, cid, '%s 的单元格在草稿中缺失' % cid)
-        elif got[cid].strip() != text.strip():
-            _bad(res, cid, '%s 计划写入“%s”，草稿里实际是“%s”' % (cid, short(text, 20), short(got.get(cid, ''), 20)))
+        elif got[actual].strip() != text.strip():
+            _bad(res, cid, '%s 计划写入“%s”，草稿里实际是“%s”' % (cid, short(text, 20), short(got[actual], 20)))
+    # Excerpts inserted into target sections: each paragraph, subheading and table appears after its anchor, in order.
+    position = {b['id']: i for i, b in enumerate(top)}
+    texts = [norm_text(b.get('text') or '') if b['t'] == 'p' else '' for b in top]
+    for o in sections:
+        where = '章节“%s”' % short(o.get('requirement') or o.get('anchor', ''), 20)
+        cursor = position.get(mapping.get(o.get('anchor'), o.get('anchor')), 0)
+        for item in o.get('items', []):
+            for g in item.get('group', []):
+                if g.get('type') in ('para', 'subheading'):
+                    kind = 'p'
+                    expected = norm_text(g.get('text') or ''.join(r[0] for r in g.get('runs', []) if not str(r[1]).startswith('@')))
+                elif g.get('type') in ('table', 'kvtable'):
+                    kind, expected = 'tbl', ''
+                else:
+                    continue
+                checked += 1
+                found = next((i for i in range(cursor, len(top)) if top[i]['t'] == kind and (not expected or expected in texts[i])), None)
+                if found is None:
+                    _bad(res, where, '%s 的摘录内容在草稿中没有找到：%s' % (where, short(expected or '表格', 24)))
+                else:
+                    cursor = found + 1
+    res['readback'] = checked
+    if shifted:
+        res['notes'].append('计划含加行/插入章节，已按内容对齐块编号后回读，并逐段回读插入的摘录')
 
 
 # ----------------------------------------------------------------------- 低置信度引用：读全回执
