@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -47,6 +48,36 @@ def after_draft(receipts):
                     if '"status"' in output and '"draft_ready"' in output:
                         draft_call = positions[block["tool_use_id"]]
     return calls, calls - draft_call if draft_call is not None else None
+
+
+SUBMISSION = re.compile(r"(?<![\w./\\-])(?:run|answer)(?![\w.-])")
+
+
+def submission_counts(receipts):
+    """Count run/answer submissions in JSON mode and the ones turned back, as the 1.3.0 review did by hand."""
+    submissions = rejected = 0
+    watched = set()
+    for path in sorted(receipts.glob("turn-*.jsonl")):
+        for line in path.read_text("utf-8", errors="replace").splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            message = event.get("message")
+            if event.get("type") not in ("assistant", "user") or not isinstance(message, dict):
+                continue
+            content = message.get("content", [])
+            for block in content if isinstance(content, list) else []:
+                if block.get("type") == "tool_use":
+                    command = json.dumps(block.get("input", {}), ensure_ascii=False)
+                    if "--json" in command and SUBMISSION.search(command):
+                        submissions += 1
+                        watched.add(block["id"])
+                elif block.get("type") == "tool_result" and block.get("tool_use_id") in watched:
+                    output = str(block.get("content", ""))
+                    if '"rejected"' in output or "尚未登记" in output or "未登记" in output:
+                        rejected += 1
+    return submissions, rejected
 
 
 def run_one(args, case, repeat):
@@ -102,6 +133,7 @@ def score_project(args, project, receipts, name, repeat, rc):
         draft = max(drafts, key=lambda p: int(p.stem.rsplit("_v", 1)[1]))
         report.update(metrics(key, draft), draft=str(draft.relative_to(args.run_dir)))
     report["tool_calls"], report["calls_after_observed_draft"] = after_draft(receipts)
+    report["submissions"], report["rejected_submissions"] = submission_counts(receipts)
     turns = [json.loads(p.read_text("utf-8")) for p in sorted(receipts.glob("turn-*.json"))]
     report.update(turns=len(turns), seconds=round(sum(t["seconds"] for t in turns), 2),
                   denials=sum(t["denials"] for t in turns), models=sorted({m for t in turns for m in t["models"]}))
@@ -171,7 +203,9 @@ def main():
                               "max_wrong_fills": max((r["wrong_fills"] for r in scored), default=None),
                               "min_fill_rate_among_scored": min((r["fill_rate"] for r in scored), default=None),
                               "max_observed_calls_after_draft": max(calls, default=None),
-                              "p90_observed_calls_after_draft": sorted(calls)[math.ceil(.9 * len(calls))-1] if calls else None}
+                              "p90_observed_calls_after_draft": sorted(calls)[math.ceil(.9 * len(calls))-1] if calls else None,
+                              "max_submissions": max((r.get("submissions", 0) for r in runs), default=None),
+                              "rejected_submissions": sum(r.get("rejected_submissions", 0) for r in runs)}
     correctness = all(r.get("returncode") == 0 and r.get("wrong_fills") == 0 and r.get("fill_rate", 0) >= .95
                       for r in results)
     overhead = all(r.get("calls_after_observed_draft") is not None and r["calls_after_observed_draft"] <= 5
