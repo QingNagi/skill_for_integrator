@@ -99,3 +99,28 @@ class HostInstallTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Linked parent"):
                 deploy.host_install(project, source, None, "win64")
             self.assertEqual(list((other / "skills").iterdir()), [])
+
+    @unittest.skipUnless(os.name == "nt", "Windows transient sharing denial")
+    def test_shared_entry_install_retries_a_busy_staged_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source = root / "source"
+            source.mkdir()
+            metadata = "---\nname: traced-template-fill\n---\n"
+            (source / "SKILL.md").write_text(metadata, encoding="utf8")
+            canonical = root / ".agents/skills" / NAME
+            rename = Path.rename
+            attempts = []
+
+            def busy_once(path, target):
+                if target == canonical:
+                    attempts.append(target)
+                    if len(attempts) == 1:
+                        raise OSError(13, "temporary scan", str(path), 5)
+                return rename(path, target)
+
+            with patch.object(Path, "rename", busy_once), patch.object(deploy, "doctor"):
+                deploy.host_install(root, source, None, "win64")
+            self.assertEqual(attempts, [canonical, canonical])
+            self.assertEqual((canonical / "SKILL.md").read_text(encoding="utf8"), metadata)
+            self.assertTrue((root / ".claude/skills" / NAME).samefile(canonical))

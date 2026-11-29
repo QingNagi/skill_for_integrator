@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import uuid
 import zipfile
 
@@ -132,6 +133,18 @@ def prepare(cache, stage, archive):
     return cache / (payload_id[:24] if WINDOWS else payload_id)
 
 
+def rename_entry(source, target):
+    """A Windows file observer may briefly prevent an atomic directory rename."""
+    for delay in (0.05, 0.1, 0.2, 0.4, 0.8, None):
+        try:
+            source.rename(target)
+            return
+        except OSError as exc:
+            if not WINDOWS or delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
+
+
 def host_install(root, source, runtime, arch, *, scope_user=False):
     state = root / ".traced-template-fill"
     checked_folder(root, state)
@@ -184,14 +197,14 @@ def host_install(root, source, runtime, arch, *, scope_user=False):
             for path in replace:
                 dest = backup / path.relative_to(root)
                 checked_folder(root, dest.parent)
-                path.rename(dest)
+                rename_entry(path, dest)
                 backups.append((path, dest))
                 print("Backup:", path, "->", dest, flush=True)
             if not canonical.exists():
                 with tempfile.TemporaryDirectory(dir=state) as tmp:
                     staged = Path(tmp) / NAME
                     shutil.copytree(source, staged)
-                    staged.rename(canonical)
+                    rename_entry(staged, canonical)
                 created.append(canonical)
             if not os.path.lexists(alias):
                 link(canonical, alias, relative=True)
@@ -209,7 +222,7 @@ def host_install(root, source, runtime, arch, *, scope_user=False):
                 else:
                     shutil.rmtree(path)
             for path, dest in reversed(backups):
-                dest.rename(path)
+                rename_entry(dest, path)
             raise
     print("Installed:", canonical, "\nClaude entry:", alias)
     if runtime:
