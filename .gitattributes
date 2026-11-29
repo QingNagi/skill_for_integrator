@@ -1,0 +1,14 @@
+# Only what the launchers and binary payloads need. There is deliberately no "* text=auto":
+# several tests and tools are committed with CRLF or mixed line endings on purpose, and
+# .ps1 files keep their bytes so a future Authenticode signature stays valid.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.sh  text eol=lf
+
+*.png         binary
+*.whl         binary
+*.zip         binary
+*.docx        binary
+*.xlsx        binary
+*.pdf         binary
+*.traineddata binary
