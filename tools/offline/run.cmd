@@ -60,7 +60,9 @@ set "step=hash"
 set "step=checksum"
 "%system%\findstr.exe" /i /l /x /c:"%digest%" < "%stage%\computed.sha256" >nul || goto cleanup
 set "step=extract"
-"%tar%" -xf "%stage%\payload.zip" -C "%stage%" "traced-template-fill/runtime/python" || goto cleanup
+rem START gives tar a Unicode working directory without changing the caller's directory.
+rem Keep tar arguments ASCII for versions that use the Windows ANSI code page.
+start "" /b /wait /d "%stage%" "%tar%" -xf payload.zip "traced-template-fill/runtime/python" || goto cleanup
 set "step=install"
 "%stage%\traced-template-fill\runtime\python\python.exe" -B -X utf8 "%kit%cmd_install.py" "%stage%\payload.zip" "%installed%" "%digest%" "%kit%runtime-files.txt"
 set "rc=%errorlevel%"
