@@ -1,8 +1,47 @@
 # traced-template-fill 内网使用手册
 
-本合并套装仅供本地验收。正式部署使用分别核验的技能包和同平台运行时包；SkillSpector 门禁覆盖独立技能包。
+收到本平台的完整包后，Agent 可以直接在本机或内网项目中配置技能，并用包内启动器完成离线验收。组织正式部署按“正式安装”使用分别核验的技能包和同平台运行时包。SkillSpector 门禁覆盖独立技能包。
 
 **把规范、任务书、测试表或扫描 PDF 的内容填进 Word 模板。** Agent 先生成带来源批注的草稿，供你核对，再根据你的确认生成终稿。Windows x64、GNU/Linux x86_64 和 ARM64 自部署套装均包含 Python、PDF 读取组件和简体中文、英文 OCR 模型。第一次运行实际任务时自动部署，以后同一用户复用已就绪的同版本环境。
+
+## 收到一个技能附件时
+
+可以把对应平台的一份完整归档交给能读取附件、写入当前项目并执行本地命令的 Agent，附一句“请在当前项目离线配置这个技能，并报告验收结果”。Agent 按归档内的文件判断下一步。
+
+| 归档中的内容 | 操作 |
+|---|---|
+| `traced-template-fill/SKILL.md` 旁有 `payload.zip`、`payload.sha256` 和 `run.cmd` | Windows x64 完整包，按下面的 PowerShell 示例配置 |
+| `traced-template-fill/SKILL.md` 旁有 `payload.tar.gz`、`payload.sha256` 和 `run.sh` | GNU/Linux 完整包，按下面的 shell 示例配置。确认 `uname -m` 与包的 x86_64 或 aarch64 相符，`getconf GNU_LIBC_VERSION` 至少为 2.28 |
+| `traced-template-fill/SKILL.md` 旁有 `scripts/di.py` 和平台启动器 | 源码 ZIP，以相同目录结构解包，使用本机 Python 3.10+，执行 `doctor` 检查本机能力 |
+| 只有 `SKILL.md`，或归档只含 `traced-template-fill/offline-runtime/` | 单页指令缺少程序，需补完整包或源码 ZIP。单独的 runtime 需补同一构建的源码 ZIP、安装器和清单，见“正式安装” |
+
+完整包只需展开外层归档。保留 `payload.*`、启动器和 `SKILL.md` 的相对位置。目标目录是当前项目宿主的技能目录，Claude Code 选 `.claude/skills`，Codex 选 `.agents/skills`。没有技能发现机制的 Agent 可将整目录放在用户指定位置，用完整路径调用启动器。若目标已有同名技能，相同内容可直接复验；内容不同需保留旧目录并按下方正式安装流程迁移，或另选独立项目验收。
+
+以下示例从当前项目根目录执行，将附件路径与宿主目录改为本次实际值。Windows ZIP 以 Claude Code 为例。
+
+~~~powershell
+$archive = 'D:\交接\traced-template-fill-offline-win64.zip'
+$skills = Join-Path (Get-Location) '.claude\skills'
+$skillDir = Join-Path $skills 'traced-template-fill'
+if (Test-Path -LiteralPath $skillDir) { throw "目标已有技能，请先核对：$skillDir" }
+Expand-Archive -LiteralPath $archive -DestinationPath $skills -ErrorAction Stop
+& (Join-Path $skillDir 'run.cmd') doctor
+~~~
+
+GNU/Linux 完整包以 Codex 为例。
+
+~~~sh
+archive="/交接/traced-template-fill-offline-linux-$(uname -m).tar.gz"
+skills="$PWD/.agents/skills"
+skill_dir="$skills/traced-template-fill"
+if [ -e "$skill_dir" ] || [ -L "$skill_dir" ]; then
+    printf '目标已有技能，请先核对：%s\n' "$skill_dir" >&2
+    exit 1
+fi
+mkdir -p "$skills" && tar -xzf "$archive" -C "$skills" && sh "$skill_dir/run.sh" doctor
+~~~
+
+首次调用 `doctor` 就会校验并部署本地载荷，后续调用复用该运行时。核对诊断中的技能版本、Python 路径、PDF 文本和渲染后端、OCR 状态；缺少项目要求的能力时记录原始报错。源码模式可单独交付 DOCX/XLSX 与文本功能。重新打开本项目会话，在宿主技能列表核对 `traced-template-fill`。最后报告安装位置、实际可用功能及宿主是否已发现技能。
 
 ## 选择离线包
 

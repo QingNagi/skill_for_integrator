@@ -122,6 +122,18 @@ jobs:
           python -B -m unittest -v test_open_issues.InheritedAclTests test_offline_cache_recovery.WindowsShortPathTests 2>&1 |
             Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'windows-paths.log') -Append
           exit $LASTEXITCODE
+      - name: Check CMD cold start, warm start and repair with long runtime members
+        shell: pwsh
+        env:
+          PYTHONPATH: tests
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP 'launcher-test-runtime'
+          python -B tools/prepare_win64_runtime.py --out $runtime
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:DI_TEST_EMBEDDED_PYTHON = Join-Path $runtime 'python'
+          python -B -m unittest -v test_offline_launcher.LauncherTests.test_cmd_cold_warm_and_repair_beyond_max_path 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'windows-paths.log') -Append
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:

@@ -22,7 +22,12 @@ SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE / "tools"))
 from build_win64_agent_kit import render_launcher, runtime_files
 
+sys.path.insert(0, str(SOURCE / "traced-template-fill/scripts"))
+from dilib import fs
+
 RUNTIME = Path(os.environ.get("DI_TEST_EMBEDDED_PYTHON", SOURCE / "runtime" / "python"))
+LONG_WHEEL = "vendor/wheels/win_amd64/traced_test_dependency_for_long_install_paths-1.0.0-cp314-cp314-win_amd64.whl"
+LONG_PYTHON_METADATA = "runtime/python/embedded-python-license-and-distribution-metadata-for-offline-runtime-verification.spdx.json"
 FAKE_CLI = """import json, os, sys
 if sys.argv[1:] in (['--help'], ['doctor']):
     print('test CLI ready')
@@ -100,6 +105,8 @@ class LauncherTests(unittest.TestCase):
                 "vendor/wheels.lock.json": "{}", "vendor/ocr.lock.json": "{}",
                 "runtime/ocr/tesseract.exe": "test",
                 "vendor/wheels/win_amd64/pypdfium2-test.whl": "test",
+                LONG_WHEEL: "long wheel",
+                LONG_PYTHON_METADATA: "metadata",
                 "vendor/py/pypdf-6.21.4-py3-none-any.whl": "test",
                 "vendor/py/typing_extensions-4.16.0-py3-none-any.whl": "test",
                 "rules/learned.json": "{}", "rules/test-data.json": "{}",
@@ -194,6 +201,37 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse(self.log.exists())
         self.assertFalse(self.cache.exists())
         self.assertFalse(list((self.project / "local cache").rglob(".offline-payload.sha256")))
+
+    def test_cmd_cold_warm_and_repair_beyond_max_path(self):
+        cache = self.base / ("deep-cache-🧩-" + "a" * max(1, 151 - len(str(self.base))))
+        self.addCleanup(fs.rmtree, cache, ignore_errors=True)
+        target = cache / self.digest[:24]
+        wheel = target / LONG_WHEEL
+        self.assertGreaterEqual(len(str(wheel)), 260)
+        env = {"DI_RUNTIME_DIR": str(cache)}
+
+        cold = self.call_cmd("doctor", **env)
+        self.assertEqual(cold.returncode, 0, cold.stderr)
+        self.assertEqual(fs.read_text(wheel), "long wheel")
+        self.assertEqual([p.name for p in cache.iterdir() if p.is_dir()], [self.digest[:24]])
+
+        warm = self.call_cmd("doctor", **env)
+        self.assertEqual(warm.returncode, 0, warm.stderr)
+        self.assertEqual(self.log.read_text().splitlines(), ["smoke"])
+        fs.unlink(wheel)
+        repair = self.call_cmd("doctor", **env)
+        self.assertEqual(repair.returncode, 0, repair.stderr)
+        self.assertEqual(fs.read_text(wheel), "long wheel")
+        self.assertEqual(self.log.read_text().splitlines(), ["smoke", "smoke"])
+        self.assertEqual([p.name for p in cache.iterdir() if p.is_dir()], [self.digest[:24]])
+        # A ready cache must still launch without the source archive.
+        self.archive.unlink()
+        self.assertEqual(self.call_cmd("doctor", **env).returncode, 0)
+        (self.kit / "payload.sha256").write_text("0" * 64 + "\n", encoding="ascii")
+        mismatch = self.call_cmd("doctor", **env)
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn(b"Missing or mismatched payload", mismatch.stderr)
+        self.assertEqual(self.log.read_text().splitlines(), ["smoke", "smoke"])
 
     def test_child_receives_only_launcher_environment(self):
         Path(self.env["DI_TEST_ARGS"]).write_text('["check-parent-env"]')

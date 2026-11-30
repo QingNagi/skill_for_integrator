@@ -20,11 +20,18 @@ import build_offline_bundle as bundle
 class VendorIntegrityTests(unittest.TestCase):
     def test_source_zip_requires_no_wheel_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:
-            output, _ = bundle.build(tmp, "test", "source", Path(tmp) / "no-vendor-directory")
+            args = ["--out", tmp, "--tag", "test", "--platform", "source",
+                    "--vendor-dir", str(Path(tmp) / "no-vendor-directory")]
+            self.assertEqual(bundle.main(args), 0)
+            output = Path(tmp) / "traced-template-fill-test-source.zip"
+            checksum = f"{hashlib.sha256(output.read_bytes()).hexdigest()}  {output.name}\n".encode("ascii")
+            self.assertEqual(output.with_suffix(".zip.sha256").read_bytes(), checksum)
+            self.assertEqual((output.parent / "SHA256SUMS-test.txt").read_bytes(), checksum)
             with zipfile.ZipFile(output) as archive:
                 paths = [item[len(bundle.TOP) + 1:] for item in archive.namelist()]
                 for name in archive.namelist():
                     archive.read(name).decode("utf-8")
+        self.assertEqual(paths, sorted(paths))
         self.assertIn("SKILL.md", paths)
         self.assertIn("config/wheels.lock.json", paths)
         self.assertFalse(any(p.startswith(("assets/", "vendor/")) for p in paths))

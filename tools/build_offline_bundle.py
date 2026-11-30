@@ -135,17 +135,19 @@ def build(out, tag, plat, vendor=None):
         elif plat != "source":
             (clean / "vendor/pdf-mode.txt").write_text("full", encoding="ascii")
         part = Path(staging) / "package.zip"
-        paths = sorted(p for p in clean.rglob("*") if p.is_file())
+        # Archive names have POSIX separators and case-sensitive ordering on every host.
+        members = sorted(p.relative_to(clean).as_posix() for p in clean.rglob("*") if p.is_file())
         with zipfile.ZipFile(part, "w") as archive:
-            for path in paths:
-                info = zipfile.ZipInfo(top + "/" + path.relative_to(clean).as_posix())
+            for member in members:
+                path = clean / member
+                info = zipfile.ZipInfo(top + "/" + member)
                 info.create_system = 3
                 info.external_attr = (0o100755 if path.name == "run.sh" else 0o100644) << 16
                 info.compress_type = zipfile.ZIP_STORED if path.suffix == ".whl" else zipfile.ZIP_DEFLATED
                 archive.writestr(info, path.read_bytes())
         with zipfile.ZipFile(part) as archive:
             names = archive.namelist()
-            if archive.testzip() or set(names) != {top + "/" + p.relative_to(clean).as_posix() for p in paths}:
+            if archive.testzip() or names != [top + "/" + member for member in members]:
                 raise ValueError("Archive validation failed: " + dest)
             for rel, _, spec in wheel_specs(plat):
                 member = top + ("/vendor/" if plat else "/") + rel
@@ -252,10 +254,10 @@ def main(argv=None):
     for p in jobs:
         dest, n = build(out, a.tag, p, a.vendor_dir)
         sums.append('%s  %s' % (fv.sha256_of(dest), os.path.basename(dest)))
-        with open(dest + '.sha256', 'w', encoding='ascii') as checksum:
+        with open(dest + '.sha256', 'w', encoding='ascii', newline='\n') as checksum:
             checksum.write(sums[-1] + '\n')
         print('[完成] %s  %d 个文件  %.1f MiB' % (dest, n, os.path.getsize(dest) / fv.MEBIBYTE))
-    with open(os.path.join(out, 'SHA256SUMS-%s.txt' % a.tag), 'w', encoding='utf-8') as f:
+    with open(os.path.join(out, 'SHA256SUMS-%s.txt' % a.tag), 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(sums) + '\n')
     return 0
 
