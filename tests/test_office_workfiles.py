@@ -131,11 +131,12 @@ class WordWorkfileTests(unittest.TestCase):
             work_paths = []
 
             def run_child(command, **kwargs):
-                work = Path(kwargs["env"]["TEMP"])
+                work = Path(kwargs["cwd"])
                 work_paths.append(work)
                 self.assertEqual(work.parent, root.resolve())
-                self.assertTrue(work.is_dir())
-                self.assertEqual(kwargs["env"]["TMP"], str(work))
+                self.assertTrue((work / "t").is_dir())
+                self.assertEqual(kwargs["env"]["TEMP"], str(work / "t"))
+                self.assertEqual(kwargs["env"]["TMP"], kwargs["env"]["TEMP"])
                 self.assertEqual(os.environ["TMP"], str(invalid))
                 self.assertEqual(Path(command[command.index("-File") + 1]).parent, work)
                 self.assertEqual(Path(command[-4]).parent, work)
@@ -161,6 +162,61 @@ class WordWorkfileTests(unittest.TestCase):
                 self.assertEqual(os.environ["TEMP"], str(invalid))
             self.assertEqual(len(work_paths), 1)
             self.assertFalse(work_paths[0].exists())
+
+    def test_nonzero_exit_publishes_only_receipted_nonempty_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = _source(tmp, "input.docx")
+            outputs = [Path(tmp, name + ".pdf") for name in ("saved", "missing", "empty", "error", "unreported")]
+            for output in outputs:
+                output.write_bytes(b"previous")
+
+            def convert(command, **options):
+                jobs = Path(command[-4]).read_text(encoding="utf-8-sig").splitlines()
+                saved, missing, empty, failed, unreported = [Path(job.split("\t")[1]) for job in jobs]
+                saved.write_bytes(b"valid result")
+                empty.touch()
+                failed.write_bytes(b"incomplete result")
+                unreported.write_bytes(b"unacknowledged result")
+                Path(command[-3]).write_text(
+                    f"OK\t{saved}\nOK\t{missing}\nOK\t{empty}\nERR\t{failed}\tSaveAs refused\n"
+                    f"OK\t{failed}\nFATAL\t\tquit failed\n", encoding="utf-8-sig")
+                return office.subprocess.CompletedProcess(command, 7)
+
+            with patch.dict(os.environ, DI_SHORT_DIR=tmp), \
+                    patch.object(office, "_engines", return_value=[("com", "Word.Application")]), \
+                    patch.object(office, "word_workfile_error", return_value=None), \
+                    patch.object(office, "detect", return_value={"powershell": "powershell.exe"}), \
+                    patch.object(office, "run_child", side_effect=convert):
+                statuses = office.convert_many([(source, output, "pdf") for output in outputs])
+            self.assertIsNone(statuses[outputs[0]])
+            self.assertEqual(outputs[0].read_bytes(), b"valid result")
+            for output, reason in zip(outputs[1:], ("未生成有效输出", "未生成有效输出", "SaveAs refused", "quit failed")):
+                self.assertIn("退出码 7", statuses[output])
+                self.assertIn(reason, statuses[output])
+                self.assertEqual(output.read_bytes(), b"previous")
+
+    def test_nonzero_exit_without_result_file_keeps_the_process_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pairs = [(root / "input.docx", root / "output.pdf", 17)]
+            with patch.object(office, "_run_ps", return_value=9):
+                with self.assertRaisesRegex(office.DIError, "退出码 9.*没有转换回执"):
+                    office._com_batch("Word.Application", "word", pairs)
+
+    def test_timeout_after_a_receipt_is_still_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            destination = root / "output.pdf"
+
+            def time_out(command, **options):
+                destination.write_bytes(b"in progress")
+                Path(command[-3]).write_text(f"OK\t{destination}\n", encoding="utf-8-sig")
+                raise office.subprocess.TimeoutExpired(command, options["timeout"])
+
+            with patch.object(office, "detect", return_value={"powershell": "powershell.exe"}), \
+                    patch.object(office, "run_child", side_effect=time_out):
+                with self.assertRaisesRegex(office.DIError, "转换超时"):
+                    office._com_batch("Word.Application", "word", [(root / "input.docx", destination, 17)])
 
     def test_cache_denial_tries_only_legacy_docx_recovery_once(self):
         from dilib import word_converter

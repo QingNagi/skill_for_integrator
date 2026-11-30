@@ -227,7 +227,9 @@ class Planner(TablePlanningMixin):
                         if batch_q["key"].startswith("src:verify:"):
                             self.add_impact(batch_q, self.measurement_cells(t, rows, samples))
                 self.mark_stale(t, rows, samples, set())
-            self.report["unfilled"].append("规范型号适用性待确认，已暂停按规范和测试记录填写。")
+            self.report["unfilled"].append("审核人选择暂不采用未经核对的规范，规范和实测位置按要求留空。"
+                                           if self.excluded_by_reviewer(q["key"])
+                                           else "规范型号适用性待确认，已暂停按规范和测试记录填写。")
         else:
             for t, rg in regions:
                 self.plan_region(t, rg)
@@ -244,10 +246,17 @@ class Planner(TablePlanningMixin):
         return {"ops": self.ops, "questions": self.questions, "summary": self.summary, "report": self.report,
                 "rules": self.rules}
 
+    def excluded_by_reviewer(self, key):
+        """A source check the reviewer answered with 'leave blank'. Its follow-ups no longer apply."""
+        effect = self.answer_effect(key)
+        return (isinstance(effect, dict) and not effect.get("_default")
+                and (effect.get("ok") is False or effect.get("applicable") is False))
+
     def preview_followups(self):
         """List the questions that follow a pending source check, so the reviewer can answer them in the same turn.
         They are planned as if the check were confirmed and only take effect after it is."""
-        gates = [q for q in self.questions if q["key"].startswith(("src:spec:", "src:verify:"))]
+        gates = [q for q in self.questions if q["key"].startswith(("src:spec:", "src:verify:"))
+                 and not self.excluded_by_reviewer(q["key"])]
         if not gates:
             return
         assumed = dict(self.answers)

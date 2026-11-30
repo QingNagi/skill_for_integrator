@@ -41,6 +41,25 @@ class DecodeTextTests(unittest.TestCase):
                 decoded = decode_text(SAMPLE.encode(encoding))
                 self.assertEqual((decoded.text, decoded.encoding, decoded.bom), (SAMPLE, encoding, False))
 
+    def test_utf8_with_an_embedded_nul_stays_utf8(self):
+        from dilib.textargs import read_text_arg
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "task.txt"
+            for text in ("abc\x00de", "a\x00bc", "参数 A\x00B"):
+                with self.subTest(text=text):
+                    raw = text.encode("utf-8")
+                    self.assertEqual(decode_text(raw).text, text)
+                    path.write_bytes(raw)
+                    with self.assertRaisesRegex(DIError, "NUL"):
+                        read_text_arg(str(path), "--task-file")
+
+    def test_surrogate_pair_straddles_sample_boundary(self):
+        text = "# 说明\n" + "规" * (32767 - len("# 说明\n")) + "𠀀结束"
+        for encoding in ("utf-16-le", "utf-16-be"):
+            with self.subTest(encoding=encoding):
+                decoded = decode_text(text.encode(encoding))
+                self.assertEqual((decoded.text, decoded.encoding), (text, encoding))
+
     def test_utf8_then_gb18030(self):
         self.assertEqual(decode_text(SAMPLE.encode("utf-8")).encoding, "utf-8")
         decoded = decode_text(SAMPLE.encode("gbk"))

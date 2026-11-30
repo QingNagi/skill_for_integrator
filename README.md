@@ -6,7 +6,7 @@
 
 Windows x64、Linux x86_64 和 Linux aarch64 各有独立的运行时套装，均使用同一份技能指令。离线套装包括 Python、PDF 后端和中英文 OCR；旧版 Word/Excel 文档转换与 PDF 导出使用目标机已有的办公软件。
 
-**1.4.3 的完整套装供本地验收，公开仓库交付源码。** [版本记录](CHANGELOG.md) · [内网使用手册](tools/offline/README.md) · [1.4.1 验收记录](qa/reports/1.4.1.md)
+**1.4.4 的完整套装供本地验收，公开仓库交付源码。** [版本记录](CHANGELOG.md) · [内网使用手册](tools/offline/README.md) · [1.4.1 验收记录](qa/reports/1.4.1.md)
 
 ## 源码安装与调用
 
@@ -79,7 +79,7 @@ python tools/build_linux_agent_kit.py --arch all --fetch-inputs --from-dir ../bu
 python tools/build_linux_agent_kit.py --arch all --runtime-only --from-dir ../build-inputs --out ../release
 ```
 
-以上是 Windows 构建机的三平台交叉编译示例。正式安装使用交付目录中的 install.ps1 或 install.sh，在选定项目配置宿主入口和用户数据目录内的运行时。完整套装用于本地验收。已备齐原件、Tesseract 和 wheel 后，可离线执行 `python -B tools/build_offline_bundle.py --platform release --tag 1.4.3 --from-dir ../build-inputs --out ../release`，一次生成八件、Windows 与 Linux 安装入口、共用安装程序及摘要清单。[构建输入、原件摘要与工具链](traced-template-fill/vendor/README.md)
+以上是 Windows 构建机的三平台交叉编译示例。正式安装使用交付目录中的 install.ps1 或 install.sh，在选定项目配置宿主入口和用户数据目录内的运行时。完整套装用于本地验收。已备齐原件、Tesseract 和 wheel 后，可离线执行 `python -B tools/build_offline_bundle.py --platform release --tag 1.4.4 --from-dir ../build-inputs --out ../release`，一次生成八件、Windows 与 Linux 安装入口、共用安装程序及摘要清单。[构建输入、原件摘要与工具链](traced-template-fill/vendor/README.md)
 
 同一份 Markdown 手册随完整包交付。对独立技能 ZIP 运行官方 Tier 1。依赖和运行时另外核对原件、许可、SBOM、漏洞记录及解包后的病毒扫描。完整套装供本地验收。SHA-256 用于核对收到的字节；部署方通过可信渠道取得摘要或签名后再核验。[第三方组件和许可](traced-template-fill/THIRD_PARTY_NOTICES.md) · [评审入口与证据](qa/README.md)
 

@@ -8,11 +8,13 @@ import io
 import json
 import os
 import platform
+import secrets
 import stat
 import sys
 import sysconfig
 import time
 import zipfile
+from contextlib import contextmanager, ExitStack
 from pathlib import Path
 
 from .child_process import tesseract_path
@@ -82,22 +84,33 @@ def _link(info):
 
 def _verified_cache(dest, archive):
     dest = Path(fs.plain(dest))
-    if not fs.is_dir(dest) or _link(fs.lstat(dest)):
+    try:
+        return _matches_records(dest, archive)
+    except (FileNotFoundError, NotADirectoryError):
+        # Missing cached files can be restored. A denied read must reach the permission handler.
+        return False
+
+
+def _matches_records(dest, archive):
+    info = fs.lstat(dest)
+    if not stat.S_ISDIR(info.st_mode) or _link(info):
         return False
     names = {entry.filename for entry in archive.infolist() if not entry.filename.endswith("/")}
     record = next(n for n in names if n.endswith(".dist-info/RECORD"))
     expected = archive.read(record)
-    if fs.read_bytes(dest / record) != expected:
-        return False
     # A cached directory is an import root. Reject injected files and reparse points.
+    def raise_read_error(exc):
+        raise exc
+
     actual = set()
-    for folder, dirs, files in fs.walk(dest):
+    for folder, dirs, files in fs.walk(dest, onerror=raise_read_error):
         for item in dirs + files:
             path = Path(folder) / item
-            if _link(fs.lstat(path)):
+            info = fs.lstat(path)
+            if _link(info) or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
                 return False
         actual.update((Path(folder) / item).relative_to(dest).as_posix() for item in files)
-    if names != actual:
+    if names != actual or fs.read_bytes(dest / record) != expected:
         return False
     checked = {record}
     for name, h, length in csv.reader(io.StringIO(expected.decode("utf-8"))):
@@ -122,14 +135,78 @@ def _publish_wheel(stage, dest):
     while True:
         try:
             fs.rename(stage, dest)
-            return
+            return True
         except OSError as exc:
             if fs.exists(dest):
-                return  # A concurrent publisher won. The caller verifies its tree.
+                return False  # A concurrent publisher won. The caller verifies its tree.
             if getattr(exc, "winerror", None) not in (5, 32, 33) or time.monotonic() >= deadline:
                 raise
             time.sleep(delay)
             delay = min(delay * 2, 0.4)
+
+
+class WheelCacheError(Exception):
+    pass
+
+
+@contextmanager
+def _wheel_writer(dest):
+    # An OS-owned lock survives process crashes as an unlocked regular file. Warm readers only
+    # authenticate the existing tree and need no write access or lock.
+    from .runtime_maintenance import _lock
+    lock = Path(fs.plain(dest.parent)) / (dest.name + ".lock")
+    try:
+        fs.lstat(lock)
+    except FileNotFoundError:
+        try:
+            with fs.open(lock, "xb"):
+                pass
+        except FileExistsError:
+            pass
+    deadline = time.monotonic() + 30
+    with ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(_lock(lock, exclusive=True, cache=lock.parent))
+                break
+            except OSError as exc:
+                if not isinstance(exc, BlockingIOError) and getattr(exc, "winerror", None) not in (32, 33):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise WheelCacheError("PDF 组件缓存被占用：%s。请关闭占用程序，或改用其他 DI_CACHE_DIR。" %
+                                         fs.plain(dest)) from exc
+                time.sleep(0.1)
+            except ValueError as exc:
+                raise WheelCacheError("PDF 缓存锁无效：%s。请检查该位置或改用其他 DI_CACHE_DIR。" % lock) from exc
+        yield
+
+
+def _install_wheel(cache, dest, archive):
+    fs.mkdir(cache, parents=True, exist_ok=True)
+    if _verified_cache(dest, archive):
+        return
+    with _wheel_writer(dest):
+        if _verified_cache(dest, archive):
+            return
+        with fs.temporary_directory(dir=cache) as tmp:
+            stage = Path(tmp) / "wheel"
+            archive.extractall(fs.storage(stage))
+            if not _verified_cache(stage, archive):
+                raise ValueError("轮子文件与 RECORD 不一致")
+            try:
+                fs.lstat(dest)
+            except FileNotFoundError:
+                pass
+            else:
+                stale = dest.with_name(dest.name + ".stale-" + secrets.token_hex(8))
+                try:
+                    fs.rename(dest, stale)
+                except OSError as exc:
+                    raise WheelCacheError("无法隔离损坏的 PDF 缓存 %s（%s）。请关闭占用程序、检查访问权限，"
+                                         "或改用其他 DI_CACHE_DIR。" % (fs.plain(dest), fs.error_message(exc))) from exc
+                _note("已隔离旧的 PDF 缓存：%s" % fs.plain(stale))
+            if not _publish_wheel(stage, dest) and not _verified_cache(dest, archive):
+                raise WheelCacheError("PDF 缓存发布时发生冲突：%s。请重试或改用其他 DI_CACHE_DIR。" % fs.plain(dest))
 
 
 def _unpack(path, spec, cache):
@@ -139,15 +216,14 @@ def _unpack(path, spec, cache):
             raise ValueError("轮子校验失败：" + name)
         stream.seek(0)
         with fs.zip_open(stream) as archive:
-            fs.mkdir(cache, parents=True, exist_ok=True)
             dest = cache / digest
-            if not fs.exists(dest):
-                with fs.temporary_directory(dir=cache) as tmp:
-                    stage = Path(tmp) / "wheel"
-                    archive.extractall(fs.storage(stage))
-                    _publish_wheel(stage, dest)
-            if not _verified_cache(dest, archive):
-                raise ValueError("轮子缓存校验失败：" + str(dest))
+            try:
+                _install_wheel(cache, dest, archive)
+            except PermissionError:
+                raise
+            except OSError as exc:
+                raise WheelCacheError("无法读写本地 PDF 缓存 %s（%s）。请检查目录和磁盘空间，"
+                                     "或改用其他 DI_CACHE_DIR。" % (fs.plain(cache), fs.error_message(exc))) from exc
     return str(dest)
 
 
@@ -183,6 +259,11 @@ def delivery_mode():
     return "source"
 
 
+def pdf_cache_dir():
+    default = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    return _long(os.environ.get("DI_CACHE_DIR") or default / "traced-template-fill") / "pdf-wheels-v2"
+
+
 def activate_vendor():
     """Load the exact private wheels into this interpreter, preserving a pypdf-only kit."""
     if os.environ.get("DI_NO_VENDOR"):
@@ -194,13 +275,20 @@ def activate_vendor():
     if mode == "full" and not full:
         from .common import DIError
         raise DIError("套装缺少匹配的 PDF 原生组件，请恢复离线套装。")
-    default = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    cache = _long(os.environ.get("DI_CACHE_DIR") or default / "traced-template-fill") / "pdf-wheels-v2"
+    cache = pdf_cache_dir()
     paths = []
     sys.dont_write_bytecode = True
     try:
         for folder, spec in packages:
             paths.append(_unpack(folder / spec[0], spec, cache))
+    except PermissionError as exc:
+        from .common import DIError
+        where = fs.plain(exc.filename) if exc.filename else fs.plain(cache)
+        raise DIError("当前账户无法读写 PDF 组件所需的 %s（%s）。请修复该位置的访问权限，或将 DI_CACHE_DIR 设为"
+                      "当前账户可读写的本地目录后重试；离线套装本身不需要恢复。" % (where, exc.strerror or exc)) from exc
+    except WheelCacheError as exc:
+        from .common import DIError
+        raise DIError(str(exc)) from exc
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
         if mode in ("full", "lite"):
             from .common import DIError

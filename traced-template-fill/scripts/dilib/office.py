@@ -149,10 +149,10 @@ def _run_ps(script, args, timeout=600):
     native_script = Path(tmpdir) / "c.ps1"
     stage.copy_with_streams(script, native_script)
     cmd = [ps, "-NoProfile", "-NonInteractive", "-File", str(native_script)] + [str(arg) for arg in args]
+    scratch = os.path.join(tmpdir, "t")
+    fs.makedirs(scratch, exist_ok=True)
     try:
-        run = run_child(cmd, timeout=timeout, cwd=tmpdir, scratch=tmpdir)
-        if run.returncode:
-            raise DIError("PowerShell 转换脚本未完成（退出码 %d），请检查脚本执行策略或使用 LibreOffice" % run.returncode)
+        return run_child(cmd, timeout=timeout, cwd=tmpdir, scratch=scratch).returncode
     except subprocess.TimeoutExpired:
         raise DIError("办公软件转换超时（可能有弹窗或文件被占用）")
 
@@ -169,15 +169,37 @@ def _run_job_file(script, work, pairs, args=(), timeout=600):
     with fs.open(jf, "w", encoding="utf-8-sig") as stream:
         for src, dst, setting in pairs:
             stream.write("%s\t%s\t%s\n" % (os.path.abspath(src), os.path.abspath(dst), setting))
-    _run_ps(script, [jf, rf, *args], timeout=timeout)
+    returncode = _run_ps(script, [jf, rf, *args], timeout=timeout)
+    failure = "PowerShell 转换脚本未完成（退出码 %d）" % returncode if returncode else None
+    if not fs.exists(rf):
+        if failure:
+            raise DIError(failure + "，没有转换回执，请检查脚本执行策略或使用 LibreOffice")
+        return {}
     results = {}
-    if fs.exists(rf):
-        with fs.open(rf, encoding="utf-8-sig") as stream:
-            for line in stream:
-                fields = line.rstrip("\r\n").split("\t", 2)
-                if len(fields) >= 2 and fields[0] in ("OK", "ERR", "FATAL"):
-                    key = os.path.normcase(os.path.abspath(fields[1])) if fields[1] else "*"
-                    results[key] = None if fields[0] == "OK" else (fields[2] if len(fields) > 2 else "未知错误")
+    expected = {os.path.normcase(os.path.abspath(dst)): dst for _, dst, _ in pairs}
+    with fs.open(rf, encoding="utf-8-sig", errors="replace") as stream:
+        for line in stream:
+            fields = line.rstrip("\r\n").split("\t", 2)
+            if len(fields) < 2:
+                continue
+            status, path = fields[:2]
+            key = os.path.normcase(os.path.abspath(path)) if path else "*"
+            if status == "OK" and len(fields) == 2 and key in expected:
+                results.setdefault(key, None)
+            elif (status == "ERR" and key in expected) or (status == "FATAL" and key == "*"):
+                results[key] = (fields[2] if len(fields) > 2 else "") or "未知错误"
+    if failure:
+        # An Office process can fail during shutdown after writing completed job receipts.
+        for key, destination in expected.items():
+            if key in results and results[key] is None:
+                try:
+                    stage.require_output(destination)
+                except OSError as exc:
+                    results[key] = str(exc)
+                else:
+                    continue
+            reason = results.get(key) or results.get("*") or "缺少转换回执"
+            results[key] = "%s：%s" % (failure, reason)
     return results
 
 
@@ -323,6 +345,7 @@ def _stage_com_batch(progid, kind, pairs):
             destinations[staged_output] = destination
         errors = {}
         statuses = _checked_com_batch(progid, kind, prepared, errors) if prepared else {}
+        # Once published, a successful item must survive later item or workspace cleanup errors.
         for staged_output, destination in destinations.items():
             key = os.path.normcase(str(staged_output))
             if key in statuses and statuses[key] is None:

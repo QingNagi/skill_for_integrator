@@ -22,8 +22,8 @@ class Tier3GraderTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root)
         skill = root / "traced-template-fill"
         cases = prepare(skill)["evals"]
-        self.assertEqual(len(cases), 11)
-        self.assertEqual(len({case["id"] for case in cases}), 11)
+        self.assertEqual(len(cases), 13)
+        self.assertEqual(len({case["id"] for case in cases}), 13)
         self.assertTrue(all(case["files"] == [f"evals/files/{case['id']}"] for case in cases[:-1]))
         self.assertEqual(sum(case["expected_skill"] is None for case in cases), 1)
         for case in cases[:-1]:
@@ -31,8 +31,9 @@ class Tier3GraderTests(unittest.TestCase):
                 self.assertIn(f"input/{case['id']}/", case["prompt"])
                 self.assertIn("工作区的 output/", case["prompt"])
                 self.assertNotIn("/workspace/", case["prompt"])
-                self.assertIn("缺少段序依据的实测值留空", case["prompt"])
-                self.assertIn("重复测量混有失败状态时", case["prompt"])
+                if "spec_answers" not in case:
+                    self.assertIn("缺少段序依据的实测值留空", case["prompt"])
+                    self.assertIn("重复测量混有失败状态时", case["prompt"])
                 self.assertNotIn("封存的实测格对照", case["prompt"])
                 self.assertIn("封存的实测格对照", case["expected_output"])
         missing_reference = next(case for case in cases if case["id"] == "missing-reference-voltage")
@@ -75,6 +76,19 @@ class Tier3GraderTests(unittest.TestCase):
         reward = grade(case, output)
         self.assertLess(reward["overall"], 1)
         self.assertLess(reward["custom_metrics"]["required_blank_cells"], 1)
+        for special in [case for case in cases if "spec_answers" in case]:
+            with self.subTest(case=special["id"]):
+                doc = Document(fixtures / special["id"] / "模板.docx")
+                doc.save(draft)
+                self.assertEqual(grade(special, output)["overall"], 0)
+                for row, spec_values, readings in zip(doc.tables[0].rows[2:], special["spec_answers"], special["cell_answers"]):
+                    for cell, wanted in zip(row.cells[2:], spec_values + readings):
+                        cell.text = wanted
+                doc.save(draft)
+                self.assertEqual(grade(special, output)["overall"], 1)
+                doc.tables[0].rows[2].cells[5].text = "999"
+                doc.save(draft)
+                self.assertLess(grade(special, output)["overall"], 1)
         self.assertEqual(grade(cases[-1], output)["overall"], 0)
         shutil.rmtree(output)
         self.assertEqual(grade(cases[-1], output)["overall"], 1)

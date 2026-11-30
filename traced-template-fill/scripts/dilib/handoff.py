@@ -9,7 +9,8 @@ from pathlib import Path
 
 from . import evidence
 from .common import DIError, ReviewBlocked, out, read_json, write_json
-from .decisions import SOURCES, answer_binding, ledger, protected_question, record_decision, verify_receipts
+from .decisions import (SOURCES, answer_binding, inactive_decision, ledger, protected_question, record_decision,
+                        verify_receipts)
 from .job import Job
 from .names import fit_name
 from .preferences import locked_preferences, project_dir
@@ -102,6 +103,8 @@ def protected_answers(job, qs, answers):
     relevant = {**shared, **{k: v for k, v in answers.items() if isinstance(v, dict)
                              and v.get("fp") == fp}}
     questions = {q["key"]: q for q in qs if q.get("answered")}
+    # Decisions about a source the reviewer has since excluded stay on record but no longer apply.
+    relevant = {k: v for k, v in relevant.items() if k in questions or not inactive_decision(k, relevant)}
     if any(protected_question(k) and k not in questions for k in relevant):
         raise ReviewBlocked("受保护决定缺少当前问题及选项，请重新规划核对：" + job.dir)
     items = []
