@@ -17,6 +17,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import fetch_vendor as fv  # noqa: E402
+from offline.deploy import temporary_stage  # noqa: E402
 
 ROOT = fv.ROOT
 TOP = os.path.basename(ROOT)
@@ -24,6 +25,9 @@ TOP = os.path.basename(ROOT)
 # Public, synthetic training materials included beside each complete kit's README.
 USER_GUIDE_FILES = (
     "guide.md",
+    "images/demo-draft.png",
+    "images/demo-delivery.png",
+    "images/demo-xlsx.png",
     "examples/demo4100/验证记录模板.docx",
     "examples/demo4100/DEMO4100 详细规范.docx",
     "examples/demo4100/DEMO4100 L261130 测量表.csv",
@@ -133,8 +137,8 @@ def build(out, tag, plat, vendor=None):
     label = plat or "dependencies"
     top = TOP if plat else TOP + "-dependencies"
     dest = os.path.join(out, "%s-%s-%s.zip" % (TOP, tag, label))
-    with tempfile.TemporaryDirectory(dir=out) as staging:
-        clean = Path(staging) / top
+    with temporary_stage(out) as staging:
+        clean = staging / top
         clean.mkdir()
         if plat is not None:
             for path, rel in source_files():
@@ -165,7 +169,7 @@ def build(out, tag, plat, vendor=None):
             shutil.copyfile(Path(HERE) / "offline/dependencies.md", clean / "README.md")
         elif plat != "source":
             (clean / "vendor/pdf-mode.txt").write_text("full", encoding="ascii")
-        part = Path(staging) / "package.zip"
+        part = staging / "package.zip"
         # Archive names have POSIX separators and case-sensitive ordering on every host.
         members = sorted(p.relative_to(clean).as_posix() for p in clean.rglob("*") if p.is_file())
         with zipfile.ZipFile(part, "w") as archive:

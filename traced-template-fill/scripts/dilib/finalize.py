@@ -587,25 +587,29 @@ def finalize(job, draft, out_formats=None, reviewer_comments="ask", strip_templa
     except OSError:
         pass
     produced = [final_docx]
+    assets = {}
     errs = ["%s：不支持此终稿格式。可用格式为 %s。" % (fmt, "、".join(FINAL_FORMATS))
             for fmt in fmts if fmt not in FINAL_FORMATS]
     conv = [(final_docx, os.path.join(out_dir, final_name(job.stem, f)), f) for f in fmts if f in ("doc", "pdf", "rtf")]
     if conv:
         res = office.convert_many(conv)
         for s, d, f in conv:
-            if res.get(d):
-                errs.append("%s：%s" % (f, res[d]))
+            if d not in res or res[d] or not fs.is_file(d):
+                errs.append("%s：%s" % (f, res.get(d) or "办公软件未生成输出文件"))
             else:
                 produced.append(d)
     if "md" in fmts:
         from .export_md import docx_to_md
         md_path = os.path.join(out_dir, final_name(job.stem, "md"))
+        images = []
         try:
-            docx_to_md(final_docx, md_path)
+            docx_to_md(final_docx, md_path, assets=images)
         except (DIError, OSError) as exc:
             errs.append("md：%s" % exc)
         else:
             produced.append(md_path)
+            if images:
+                assets[md_path] = images
     if "xlsx" in fmts:
         from .export_xlsx import docx_to_xlsx
         xlsx_path = os.path.join(out_dir, final_name(job.stem, "xlsx"))
@@ -615,10 +619,9 @@ def finalize(job, draft, out_formats=None, reviewer_comments="ask", strip_templa
             errs.append("xlsx：%s" % exc)
         else:
             produced.append(xlsx_path)
-    from .delivery import deliver_draft, deliver_final
-    draft_delivery = deliver_draft(job, draft)
-    final_delivery = deliver_final(job, produced, formats=fmts or None)
-    warns.extend(draft_delivery["warnings"] + final_delivery["warnings"])
+    from .delivery import deliver_final, latest_delivered_draft
+    delivered_draft = latest_delivered_draft(job, version_name)
+    final_delivery = deliver_final(job, produced, formats=fmts or None, assets=assets)
     pristine = job.p("草稿", ".原始", version_name)
     changes = human_changes(pristine, final_docx)
     report = Path(out_dir, "终稿审核报告.md")
@@ -627,8 +630,8 @@ def finalize(job, draft, out_formats=None, reviewer_comments="ask", strip_templa
     path_warnings = warnings_for_paths(draft=draft, finals=produced) if warnings_for_paths else []
     lines = ["# 终稿审核报告", "", "审核草稿：" + version_name, "决定日志链头 SHA-256：" + head, "",
              "## 受保护决定", "", "署名来自 Word 批注或终端登录账户。Agent 转述中的姓名由提交者填写。", ""]
-    if final_delivery["delivered"] or draft_delivery["delivered"]:
-        delivered = ([draft_delivery["draft"]] if draft_delivery["delivered"] else []) + final_delivery["delivered"]
+    if final_delivery["delivered"] or delivered_draft:
+        delivered = ([delivered_draft] if delivered_draft else []) + final_delivery["delivered"] + final_delivery["assets"]
         lines[2:2] = ["## 交付位置", ""] + ["- " + path for path in delivered] + [""]
     if path_warnings:
         lines[2:2] = ["## 交付路径提示", ""] + ["- " + item["message"] for item in path_warnings] + [""]
@@ -640,11 +643,14 @@ def finalize(job, draft, out_formats=None, reviewer_comments="ask", strip_templa
         lines.append("本次无受保护决定。")
     if errs:
         lines.extend(["", "## 未导出的请求格式", ""] + ["- " + error for error in errs])
+    if final_delivery["errors"]:
+        lines.extend(["", "## 未写入的交付副本", ""] + ["- " + error for error in final_delivery["errors"]])
     if warns or accepted:
         lines.extend(["", "## 提示与遗留项", ""] + ["- " + line for line in warns + accepted])
     fs.write_text(report, "\n".join(lines) + "\n", encoding="utf-8")
-    return {"files": produced, "delivered": final_delivery["delivered"],
-            "delivered_draft": draft_delivery["draft"] if draft_delivery["delivered"] else None,
+    return {"files": produced, "assets": assets, "delivered": final_delivery["delivered"],
+            "delivered_assets": final_delivery["assets"], "delivered_draft": delivered_draft,
             "removed_comments": len(rm), "kept_template_comments": len(template - rm),
-            "reviewer_comments": len(reviewer), "revisions": nrev, "changes": changes, "errors": errs,
+            "reviewer_comments": len(reviewer), "revisions": nrev, "changes": changes,
+            "errors": errs + final_delivery["errors"], "delivery_errors": final_delivery["errors"],
             "blockers": accepted, "warnings": warns, "report": str(report), "path_warnings": path_warnings}

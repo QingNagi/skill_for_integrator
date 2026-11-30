@@ -5,6 +5,7 @@ import stat
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -206,7 +207,8 @@ class OfficeStagingTests(unittest.TestCase):
             self.assertEqual(dst.read_bytes(), b"old result")
 
     def test_unblock_clears_only_an_untrusted_local_mark(self):
-        with tempfile.TemporaryDirectory() as folder:
+        windows_os = SimpleNamespace(name="nt", path=os.path)
+        with tempfile.TemporaryDirectory() as folder, patch.object(stage, "os", windows_os):
             source = Path(folder) / "downloaded.doc"
             fs.write_bytes(source, b"content")
             with patch.object(stage, "_zone_data", return_value=b"[ZoneTransfer]\r\nZoneId=3\r\n"), \
@@ -218,3 +220,14 @@ class OfficeStagingTests(unittest.TestCase):
                     patch.object(stage, "drive_type", return_value=4):
                 with self.assertRaises(OSError):
                     stage.unblock(source)
+
+    def test_unblock_on_posix_leaves_the_file_alone(self):
+        posix_os = SimpleNamespace(name="posix", path=os.path)
+        with tempfile.TemporaryDirectory() as folder, patch.object(stage, "os", posix_os):
+            source = Path(folder) / "downloaded.doc"
+            fs.write_bytes(source, b"content")
+            with patch.object(stage, "_zone_data") as zone_data, patch.object(stage.fs, "unlink") as removed:
+                self.assertIn("不需要解除下载标记", stage.unblock(source))
+                zone_data.assert_not_called()
+                removed.assert_not_called()
+            self.assertEqual(fs.read_bytes(source), b"content")

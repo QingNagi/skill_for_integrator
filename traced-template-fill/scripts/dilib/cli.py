@@ -755,10 +755,10 @@ def generate_draft(job, *, defaults=False, check=False, raw_snapshot=False, disc
     for ln in mlines:
         out("  " + ln)
     path_warnings = job.artifact_warnings(draft=draft)
-    write_report(job, plan, draft, ver, warns, used_defaults=bool(pend), path_warnings=path_warnings)
     from .delivery import deliver_draft
     delivery = deliver_draft(job, draft)
     warns = warns + delivery["warnings"]
+    write_report(job, plan, draft, ver, warns, used_defaults=bool(pend), path_warnings=path_warnings)
     job.save()
     out("草稿已生成（v%d）：%s" % (ver, draft))
     if delivery["delivered"]:
@@ -879,10 +879,15 @@ def cmd_final(a):
     out("终稿已生成：")
     for f in res["files"]:
         out("  " + f)
+    for files in res["assets"].values():
+        for f in files:
+            out("  配套图片：" + f)
     if res.get("delivered"):
-        out("已交付到模板旁：")
+        out("已写入交付副本：")
         for f in res["delivered"]:
             out("  " + f)
+        for f in res["delivered_assets"]:
+            out("  配套图片：" + f)
         if res.get("delivered_draft"):
             out("  草稿副本：" + res["delivered_draft"])
     out("  删除批注 %d 条；保留模板原有批注 %d 条；接受修订 %d 处" % (res["removed_comments"], res["kept_template_comments"],
@@ -898,13 +903,15 @@ def cmd_final(a):
     for b in res.get("blockers", []):
         out("  [带着问题定稿] " + short(b, 100))
     for e in res["errors"]:
-        out("  [转换失败] " + e)
+        out("  [未完成] " + e)
     out("草稿已保留：%s" % draft)
     out("终稿审核报告：%s" % res["report"])
     return {"status": "partial" if res["errors"] else "final_ready", "job": job.dir, "files": res["files"],
             "delivered": res.get("delivered", []), "delivered_draft": res.get("delivered_draft"),
+            "assets": res["assets"], "delivered_assets": res["delivered_assets"],
             "next_action": "review_export_errors" if res["errors"] else "deliver_final",
-            "errors": res["errors"], "warnings": res.get("warnings", []), "blockers": res.get("blockers", []),
+            "errors": res["errors"], "delivery_errors": res["delivery_errors"],
+            "warnings": res.get("warnings", []), "blockers": res.get("blockers", []),
             "report": res["report"], "path_warnings": res.get("path_warnings", [])}
 
 

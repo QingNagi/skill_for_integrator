@@ -68,6 +68,10 @@ def zip_open(path_or_stream, *args, **kwargs):
     return zipfile.ZipFile(path_or_stream, *args, **kwargs)
 
 
+def zip_member(archive, entry):
+    return archive.open(entry)
+
+
 def exists(path):
     return storage(path).exists()
 
@@ -147,6 +151,10 @@ def copyfile(src, dst):
 
 def copy2(src, dst):
     shutil.copy2(storage(src), storage(dst))
+
+
+def copy_stream(source, destination, *, buffer_size=1024 * 1024):
+    shutil.copyfileobj(source, destination, buffer_size)
 
 
 def rmtree(path, **kwargs):

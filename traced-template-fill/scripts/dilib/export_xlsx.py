@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import os
 import re
+from unicodedata import east_asian_width
 import zipfile
 from xml.sax.saxutils import escape, quoteattr
 
 from . import fs
 from .common import DIError
+from .names import units
 from .read_docx import DocxReader
 from .read_other import col_letter
 
@@ -23,7 +25,7 @@ PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
 CT = "http://schemas.openxmlformats.org/package/2006/content-types"
 XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 INVALID = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
-NUMBER = re.compile(r"-?(?:0|[1-9]\d{0,14})(?:\.\d{1,12})?\Z")
+NUMBER = re.compile(r"-?(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,15})?\Z")
 SHEET_BAD = re.compile(r"[\[\]:*?/\\]")
 
 
@@ -33,22 +35,32 @@ def _text(value):
 
 def _sheet_name(value, used):
     base = SHEET_BAD.sub("_", _text(value).strip()).strip("'") or "表"
-    base = base[:31]
+    base = _sheet_prefix(base, 31)
     name = base
     n = 2
-    while name in used:
+    while name.casefold() in used:
         suffix = "~%d" % n
-        name = base[:31 - len(suffix)] + suffix
+        name = _sheet_prefix(base, 31 - len(suffix)) + suffix
         n += 1
-    used.add(name)
+    used.add(name.casefold())
     return name
+
+
+def _sheet_prefix(name, width):
+    prefix = []
+    for char in name:
+        width -= units(char)
+        if width < 0:
+            break
+        prefix.append(char)
+    return "".join(prefix).rstrip("'")
 
 
 def _cell(ref, value):
     text = _text(value)
     if text == "":
         return ""
-    if NUMBER.fullmatch(text):
+    if NUMBER.fullmatch(text) and len(text.lstrip("-").replace(".", "").lstrip("0")) <= 15:
         return '<c r="%s"><v>%s</v></c>' % (ref, text)
     return '<c r="%s" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>' % (ref, escape(text))
 
@@ -58,7 +70,9 @@ def _sheet_xml(rows, merges):
     for row in rows:
         for c, value in enumerate(row):
             text = _text(value)
-            widths[c] = max(widths.get(c, 0), min(60, max(10, len(text) + 2)))
+            widest_line = max((sum(2 if east_asian_width(ch) in {"F", "W"} else 1 for ch in line)
+                               for line in text.split("\n")), default=0)
+            widths[c] = max(widths.get(c, 0), min(60, max(10, widest_line + 2)))
     out = [XML_HEAD, '<worksheet xmlns="%s">' % NS]
     if widths:
         out.append("<cols>")
@@ -110,7 +124,7 @@ def docx_to_xlsx(src, dst):
             body.append(["[表%d]" % len(tables)])
     if not body and not tables:
         body = [["文档没有可导出的段落或表格"]]
-    used = set()
+    used = {"正文".casefold(), "history"}
     sheets = [("正文", body, [])]
     for index, block in enumerate(tables, 1):
         rows, merges = _table_sheet(block)

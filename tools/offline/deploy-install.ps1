@@ -22,6 +22,23 @@ function Confirm-ReleaseFile([string] $Name, [string] $Path) {
         throw "SHA-256 mismatch: $Name"
     }
 }
+function Invoke-InstallerPython([string] $Executable, [string[]] $Arguments) {
+    $native = [Diagnostics.ProcessStartInfo]::new()
+    $native.FileName = $Executable
+    $native.WorkingDirectory = [Environment]::CurrentDirectory
+    $native.UseShellExecute = $false
+    $native.Arguments = (@($Arguments | ForEach-Object {
+        $quoted = [regex]::Replace([string] $_, '(\\*)"', '$1$1\"')
+        '"' + [regex]::Replace($quoted, '(\\+)$', '$1$1') + '"'
+    }) -join ' ')
+    $process = [Diagnostics.Process]::Start($native)
+    try {
+        $process.WaitForExit()
+        return $process.ExitCode
+    } finally {
+        $process.Dispose()
+    }
+}
 $helper = Join-Path $PSScriptRoot 'deploy.py'
 Confirm-ReleaseFile 'deploy.py' $helper
 $arguments = @('-I', '-B', '-X', 'utf8', $helper, '--manifest', $manifest)
@@ -42,10 +59,8 @@ else {
 }
 $python = Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($python -and $python.Source -notmatch '\\Microsoft\\WindowsApps\\python.exe$') {
-    & $python.Source -I -c 'import sys; sys.exit(sys.version_info < (3,10))'
-    if ($LASTEXITCODE -eq 0) {
-        & $python.Source @arguments
-        exit $LASTEXITCODE
+    if ((Invoke-InstallerPython $python.Source @('-I', '-c', 'import sys; sys.exit(sys.version_info < (3,10))')) -eq 0) {
+        exit (Invoke-InstallerPython $python.Source $arguments)
     }
 }
 if ($SourceOnly) { throw 'Source-only installation requires Python 3.10+' }
@@ -55,7 +70,7 @@ $work = [IO.Directory]::CreateDirectory((Join-Path $tempBase ('ttf-' + [guid]::N
 try {
     $archive = 'traced-template-fill-runtime-win64.zip'
     $copy = Join-Path $work.FullName $archive
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $archive) -Destination $copy
+    [IO.File]::Copy((Join-Path $PSScriptRoot $archive), $copy)
     Confirm-ReleaseFile $archive $copy
     $payloadPath = Join-Path $work.FullName 'payload.zip'
     $outer = [IO.Compression.ZipFile]::OpenRead($copy)
@@ -83,11 +98,11 @@ try {
     }
     $launcher = Join-Path $pythonDir 'python.exe'
     if (![IO.File]::Exists($launcher)) { throw 'Cannot find the offline interpreter' }
-    & $launcher @arguments
-    $result = $LASTEXITCODE
+    $result = Invoke-InstallerPython $launcher $arguments
 } finally {
     if ($work.Parent.FullName -eq $tempBase -and !($work.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        Remove-Item -LiteralPath $work.FullName -Recurse -Force
+        try { [IO.Directory]::Delete($work.FullName, $true) }
+        catch { Write-Warning "The installation staging directory could not be removed: $($work.FullName)" }
     }
 }
 exit $result

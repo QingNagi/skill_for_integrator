@@ -115,15 +115,16 @@ def extract(archive, dest, expected):
                     copy(item.name, stream)
 
 
-def doctor(folder, env=None, quiet=False):
+def doctor(folder, env=None, quiet=False, *, launcher_only=False):
     # Some IDE/Agent terminals set NoDefaultCurrentDirectoryInExePath, which makes
     # cmd skip the working directory and fail to find run.cmd.
     env = dict(os.environ if env is None else env)
     for key in list(env):
         if key.lower() == "nodefaultcurrentdirectoryinexepath":
             del env[key]
-    command = ([str(Path(os.environ["SystemRoot"]) / "System32/cmd.exe"), "/d", "/v:off", "/c",
-                "run.cmd", "doctor"] if WINDOWS else ["sh", "run.sh", "doctor"])
+    command = ([str(Path(os.environ["SystemRoot"]) / "System32/cmd.exe"), "/d", "/v:off", "/c", "run.cmd"]
+               if WINDOWS else ["sh", "run.sh"])
+    command.append("--help" if launcher_only else "doctor")
     if not quiet:
         result = subprocess.run(command, cwd=folder, env=env)
         if result.returncode:
@@ -138,8 +139,8 @@ def doctor(folder, env=None, quiet=False):
                 stream.flush()
             else:
                 sys.stderr.write(result.stdout.decode("utf-8", "replace"))
-        raise SystemExit("运行时包安装与自检未通过（退出码 %d）" % result.returncode)
-    print("运行时包安装与自检：通过", file=sys.stderr, flush=True)
+        raise SystemExit("运行时启动未通过（退出码 %d）" % result.returncode)
+    print("运行时启动：通过", file=sys.stderr, flush=True)
 
 
 def remove_tree(path):
@@ -156,18 +157,52 @@ def remove_tree(path):
             time.sleep(delay)
 
 
-def prepare(cache, stage, archive, quiet=False):
+@contextmanager
+def temporary_stage(parent, prefix=".ttf-stage-", *, ignore_cleanup_errors=False):
+    if not WINDOWS:
+        with tempfile.TemporaryDirectory(prefix=prefix, dir=parent,
+                                         ignore_cleanup_errors=ignore_cleanup_errors) as path:
+            yield Path(path)
+        return
+    # CPython's private 0700 directory on Windows omits inheritable AppContainer access.
+    stage = Path(parent) / (prefix + uuid.uuid4().hex[:16])
+    stage.mkdir()
+    try:
+        yield stage
+    finally:
+        if not remove_tree(stage) and not ignore_cleanup_errors:
+            raise OSError("Could not remove temporary installation path: " + str(stage))
+
+
+def prepare(cache, stage, archive):
     extract(archive, stage, NAME + "/offline-runtime")
     kit = stage / NAME / "offline-runtime"
     payload_id = (kit / "payload.sha256").read_text("ascii").strip()
     if not re.fullmatch("[0-9a-f]{64}", payload_id):
         raise ValueError("Invalid payload digest")
     env = dict(os.environ, DI_RUNTIME_DIR=str(cache))
-    doctor(kit, env, quiet=quiet)
+    # Cold launchers run their smoke test during installation. The full doctor
+    # still runs once through the installed host entry, including on warm runs.
+    doctor(kit, env, quiet=True, launcher_only=True)
     if not remove_tree(kit):
         print("警告：未能立即清理运行时包暂存目录，安装完成后会再次尝试：%s" % kit,
               file=sys.stderr, flush=True)
     return cache / (payload_id[:24] if WINDOWS else payload_id)
+
+
+def windows_local_data():
+    if os.environ.get("LOCALAPPDATA"):
+        return os.environ["LOCALAPPDATA"]
+    import ctypes
+
+    folder_id = ctypes.create_string_buffer(uuid.UUID("f1b32785-6fba-4fcf-9d55-7b8e7f157091").bytes_le)
+    path = ctypes.c_wchar_p()
+    try:
+        if ctypes.windll.shell32.SHGetKnownFolderPath(folder_id, 0, None, ctypes.byref(path)) == 0:
+            return path.value
+    finally:
+        if path:
+            ctypes.windll.ole32.CoTaskMemFree(path)
 
 
 def runtime_cache():
@@ -176,9 +211,10 @@ def runtime_cache():
     if os.environ.get("DI_CACHE_DIR"):
         return Path(os.environ["DI_CACHE_DIR"]) / "offline"
     if WINDOWS:
-        if not os.environ.get("LOCALAPPDATA"):
-            raise ValueError("Set DI_RUNTIME_DIR or DI_CACHE_DIR to a writable directory when LOCALAPPDATA is unavailable")
-        base = Path(os.environ["LOCALAPPDATA"])
+        local = windows_local_data()
+        if not local:
+            raise ValueError("Set DI_RUNTIME_DIR or DI_CACHE_DIR to a writable directory when local application data is unavailable")
+        base = Path(local)
     else:
         xdg = os.environ.get("XDG_DATA_HOME")
         base = Path(xdg) if xdg else Path.home() / ".local/share"
@@ -253,8 +289,8 @@ def host_install(root, source, runtime, arch, *, scope_user=False):
                 backups.append((path, dest))
                 print("Backup:", path, "->", dest, flush=True)
             if not canonical.exists():
-                with tempfile.TemporaryDirectory(dir=state) as tmp:
-                    staged = Path(tmp) / NAME
+                with temporary_stage(state) as tmp:
+                    staged = tmp / NAME
                     shutil.copytree(source, staged)
                     rename_entry(staged, canonical)
                 created.append(canonical)
@@ -288,8 +324,7 @@ def main():
     group.add_argument("--user", action="store_true")
     parser.add_argument("--source-only", action="store_true")
     parser.add_argument("--runtime-dir", type=Path, help="Runtime directory selected by the platform installer")
-    parser.add_argument("--quiet-runtime-check", action="store_true",
-                        help="Hide the runtime-kit doctor output unless it fails; the installed entry still runs doctor")
+    parser.add_argument("--quiet-runtime-check", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--manifest", type=Path, required=True)
     args = parser.parse_args()
     root = (Path.home() if args.user else args.project_root).resolve(strict=True)
@@ -304,26 +339,30 @@ def main():
     archives = [source_name]
     if not args.source_only:
         archives.append(NAME + "-runtime-" + arch + (".zip" if WINDOWS else ".tar.gz"))
-    # 清理失败不应让已完成的安装失败；一键安装器会在退出后清理残留。
-    with tempfile.TemporaryDirectory(prefix=".ttf-install-", dir=root, ignore_cleanup_errors=True) as scratch:
-        stage = Path(scratch)
-        for name in archives:
-            if name != Path(name).name or name not in expected:
-                raise ValueError("Missing package in manifest: " + name)
-            # Read from the private verified copy throughout extraction.
-            path = stage / name
-            shutil.copyfile(release / name, path)
-            if digest(path) != expected[name]:
-                raise ValueError("SHA256 mismatch: " + name)
-        extract(stage / source_name, stage, NAME)
-        runtime = None
-        if not args.source_only:
-            cache = (args.runtime_dir or runtime_cache()).resolve()
-            protected = [root / host / "skills" for host in HOSTS] + [root / "skills"]
-            if any(cache.is_relative_to(path.resolve()) for path in protected):
-                raise ValueError("Choose a runtime location outside host skills directories")
-            runtime = prepare(cache, stage, stage / archives[1], quiet=args.quiet_runtime_check)
-        host_install(root, stage / NAME, runtime, arch, scope_user=args.user)
+    # 只清理本次安装创建的目录，避免影响并行安装。
+    stage = None
+    try:
+        with temporary_stage(root, prefix=".ttf-install-", ignore_cleanup_errors=True) as stage:
+            for name in archives:
+                if name != Path(name).name or name not in expected:
+                    raise ValueError("Missing package in manifest: " + name)
+                # Read from the private verified copy throughout extraction.
+                path = stage / name
+                shutil.copyfile(release / name, path)
+                if digest(path) != expected[name]:
+                    raise ValueError("SHA256 mismatch: " + name)
+            extract(stage / source_name, stage, NAME)
+            runtime = None
+            if not args.source_only:
+                cache = (args.runtime_dir or runtime_cache()).resolve()
+                protected = [root / host / "skills" for host in HOSTS] + [root / "skills"]
+                if any(cache.is_relative_to(path.resolve()) for path in protected):
+                    raise ValueError("Choose a runtime location outside host skills directories")
+                runtime = prepare(cache, stage, stage / archives[1])
+            host_install(root, stage / NAME, runtime, arch, scope_user=args.user)
+    finally:
+        if stage is not None and stage.exists():
+            print("警告：本次安装暂存目录未能清理：%s" % stage, file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":

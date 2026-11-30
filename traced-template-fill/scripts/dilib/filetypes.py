@@ -30,6 +30,13 @@ METAFILE_EXT = frozenset(READERS["metafile"])
 
 FINAL_FORMATS = ("docx", "doc", "pdf", "rtf", "md", "xlsx")
 FORMAT_ALIASES = {"word": "docx", "markdown": "md", "excel": "xlsx", "sheet": "xlsx"}
+_OUTPUT_VERB = re.compile(r"输出|导出|生成|另存(?:为)?|交付|发给|给我|保存为")
+_NEGATION = re.compile(r"不需要|不要|不用|不必|无需|免于|禁止|(?<!分)别")
+_ORIGINAL = re.compile(r"(?:保持|沿用|与|同)[^，,。；;\n]{0,10}(?:模板|原文件|原文档)[^，,。；;\n]{0,10}(?:格式|扩展名)|原(?:模板|文件|文档)?格式")
+_FORMAT_MENTION = re.compile(
+    r"(?<![a-z0-9_])\.?(" + "|".join((*FINAL_FORMATS, *FORMAT_ALIASES)) + r")(?![a-z0-9_])|电子表格",
+    re.I,
+)
 
 
 def final_formats(value):
@@ -55,21 +62,28 @@ def original_final(target):
 
 
 def requested_final_formats(task):
-    """Formats the user explicitly asked to receive, read from the request text.
-
-    Only phrases with an output verb count, so “源文件是 PDF/Excel” does not change delivery.
-    """
-    text = task or ""
+    """Recognize brief positive output requests in a task with no explicit --format."""
     found = []
-    def asked(words):
-        return re.search(r"(?:输出|导出|生成|另存|交付|发给|给我|保存为)[^。；;\n]{0,24}(?:%s)" % words,
-                         text, re.I)
-    if asked(r"markdown|\.md|(?<![a-z])md(?![a-z])"):
-        found.append("md")
-    if asked(r"(?<![a-z])pdf(?![a-z])"):
-        found.append("pdf")
-    if asked(r"excel|xlsx|电子表格"):
-        found.append("xlsx")
-    if re.search(r"(?:保持|沿用|与|同)[^。；;\n]{0,10}(?:模板|原文件|原文档)[^。；;\n]{0,10}(?:格式|扩展名)|原(?:模板|文件|文档)?格式", text):
-        found.append("original")
+    for sentence in re.split(r"[。；;！？!\n]", task or ""):
+        continuation = False
+        for clause in re.split(r"[，,]", sentence):
+            positive = _NEGATION.split(clause, maxsplit=1)[0]
+            verb = _OUTPUT_VERB.search(positive)
+            candidate = positive[verb.end():verb.end() + 40] if verb else positive
+            candidate = re.sub(r"\bword\s*[（(]\s*\.?(docx?|rtf)\s*[）)]", r"\1", candidate, flags=re.I)
+            matches = list(_FORMAT_MENTION.finditer(candidate))
+            # A comma can continue a format list, but cannot make a source description
+            # such as “Excel 作为来源” part of the output request.
+            tail = _FORMAT_MENTION.sub("", candidate)
+            format_only = bool(matches) and not re.sub(r"[\s、/和及与+＋]", "", tail)
+            formats = []
+            if verb or (continuation and format_only):
+                for match in matches:
+                    name = (match.group(1) or "xlsx").lower()
+                    formats.append((match.start(), FORMAT_ALIASES.get(name, name)))
+            original = _ORIGINAL.search(candidate)
+            if original:
+                formats.append((original.start(), "original"))
+            found.extend(fmt for _, fmt in sorted(formats))
+            continuation = bool(formats) and positive == clause
     return list(dict.fromkeys(found))

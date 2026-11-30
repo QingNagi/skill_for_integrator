@@ -14,9 +14,6 @@ import argparse
 import os
 import subprocess
 import sys
-import tarfile
-import time
-import zipfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -24,10 +21,6 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 import local_release  # noqa: E402
-
-TEMP_PREFIX = ".ttf-install-"
-STALE_SECONDS = 30 * 60
-
 
 def _purge(env, names):
     lowered = {name.lower() for name in names}
@@ -78,61 +71,6 @@ def _usable_python():
     return executable if executable.is_file() and sys.version_info >= (3, 10) else None
 
 
-def _install_dirs(root):
-    try:
-        return {path for path in Path(root).glob(TEMP_PREFIX + "*") if path.is_dir()}
-    except OSError:
-        return set()
-
-
-def _remove_dir_clean(path):
-    """用干净环境里的新解释器删除安装临时目录，绕过宿主注入的删除垫片。"""
-    env = _clean_env()
-    env["DI_INSTALL_ENV_CLEAN"] = "1"
-    code = "import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)"
-    try:
-        subprocess.run([sys.executable, "-B", "-c", code, str(path)], env=env,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError:
-        return False
-    return not Path(path).exists()
-
-
-def _cleanup_stale(root):
-    for path in sorted(_install_dirs(root)):
-        try:
-            age = time.time() - path.stat().st_mtime
-        except OSError:
-            continue
-        if age <= STALE_SECONDS:
-            continue
-        if _remove_dir_clean(path):
-            print("已清理旧的安装临时目录：%s" % path, flush=True)
-        else:
-            print("注意：旧安装临时目录无法删除，可手动删除：%s" % path, flush=True)
-
-
-def _validate_archive(path, label):
-    path = Path(path)
-    try:
-        if path.name.endswith(".tar.gz"):
-            with tarfile.open(path, "r:gz") as archive:
-                for member in archive:
-                    if member.isdir() or member.isfile() or member.issym() or member.islnk():
-                        continue
-                    raise local_release.LocalReleaseError(
-                        "%s包含不支持的成员，请重新获取：%s（%s）" % (label, path, member.name))
-        else:
-            with zipfile.ZipFile(path) as archive:
-                bad = archive.testzip()
-                if bad:
-                    raise local_release.LocalReleaseError(
-                        "%s已损坏（成员 %s），请重新获取 release 目录：%s" % (label, bad, path))
-    except (zipfile.BadZipFile, tarfile.TarError, OSError) as exc:
-        raise local_release.LocalReleaseError(
-            "%s已损坏，请重新获取 release 目录：%s（%s）" % (label, path, exc)) from None
-
-
 def main(argv=None):
     _maybe_reexec()
     parser = argparse.ArgumentParser(description="一键安装 traced-template-fill 到 Claude Code / Codex")
@@ -154,12 +92,10 @@ def main(argv=None):
     release_dir = args.release_dir or (REPO / "release" / version)
     user_scope = args.project_root is None
     project_root = None
-    cleanup_root = Path.home()
     if not user_scope:
         project_root = args.project_root.resolve()
         if not project_root.is_dir():
             parser.error("项目根目录不存在：%s" % project_root)
-        cleanup_root = project_root
     else:
         home = Path.home().resolve()
         for base in {Path.cwd().resolve(), REPO.parent.resolve()}:
@@ -171,10 +107,8 @@ def main(argv=None):
                       "要固定使用全局版本，请移除项目内的 .claude\\skills\\traced-template-fill 和 "
                       ".agents\\skills\\traced-template-fill。" % base, flush=True)
 
-    _cleanup_stale(cleanup_root)
-
     print("版本：%s" % version, flush=True)
-    print("安装范围：%s" % ("当前 Windows 用户（全局）" if user_scope else "项目级：%s" % project_root), flush=True)
+    print("安装范围：%s" % ("当前用户（全局）" if user_scope else "项目级：%s" % project_root), flush=True)
     print("[1/2] 准备安装产物：%s" % release_dir, flush=True)
     try:
         manifest, with_runtime, notes = local_release.ensure(
@@ -193,24 +127,13 @@ def main(argv=None):
                              "或提供官方运行时包（--runtime-kit）。")
         print("说明：改用源码模式安装，仅 DOCX/XLSX/文本能力可用。", flush=True)
 
-    source_zip = release_dir / ("%s-%s-source.zip" % (local_release.TOP, version))
-    archives = [(source_zip, "源码包")]
-    if with_runtime:
-        archives.append((release_dir / local_release.runtime_archive_name(local_release.host_arch()),
-                         "运行时包"))
-    try:
-        for path, label in archives:
-            _validate_archive(path, label)
-    except local_release.LocalReleaseError as exc:
-        raise SystemExit("安装中止：%s" % exc)
-
-    command = [sys.executable, str(HERE / "deploy.py")]
+    command = [sys.executable, "-I", "-B", "-X", "utf8", str(HERE / "deploy.py")]
     if user_scope:
         command.append("--user")
     else:
         command.append("--project-root")
         command.append(str(project_root))
-    command.extend(["--manifest", str(manifest), "--quiet-runtime-check"])
+    command.extend(["--manifest", str(manifest)])
     if source_only:
         command.append("--source-only")
 
@@ -220,16 +143,8 @@ def main(argv=None):
         if python is not None:
             env["DI_PYTHON"] = str(python)
 
-    print("[2/2] 安装并验收：%s" % ("当前 Windows 用户（全局）" if user_scope else str(project_root)), flush=True)
-    before = _install_dirs(cleanup_root)
-    try:
-        result = subprocess.run(command, env=env)
-    finally:
-        for path in sorted(_install_dirs(cleanup_root) - before):
-            if _remove_dir_clean(path):
-                print("已清理本次安装的临时目录：%s" % path, flush=True)
-            else:
-                print("注意：安装临时目录未能清理，可手动删除：%s" % path, flush=True)
+    print("[2/2] 安装并验收：%s" % ("当前用户（全局）" if user_scope else str(project_root)), flush=True)
+    result = subprocess.run(command, env=env)
     if result.returncode:
         raise SystemExit("安装失败，退出码 %d" % result.returncode)
     print("安装完成：%s" % (Path.home() if user_scope else project_root), flush=True)

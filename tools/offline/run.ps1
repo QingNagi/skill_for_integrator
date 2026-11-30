@@ -79,12 +79,13 @@ function Test-OfflineReady {
 }
 
 function Invoke-OfflinePython {
-    param([string] $Python, [string[]] $Arguments, [ref] $ExitCode, [switch] $BundledDefaults, [string] $CheckTemp)
+    param([string] $Python, [string[]] $Arguments, [ref] $ExitCode, [switch] $BundledDefaults, [string] $CheckTemp,
+          [string] $WorkingDirectory = (Get-Location).ProviderPath)
     # Windows PowerShell 5.1 drops empty argv entries and embedded quotes in native
     # calls. Quote each token according to the Windows argv rules on every host.
     $native = [Diagnostics.ProcessStartInfo]::new()
     $native.FileName = $python
-    $native.WorkingDirectory = (Get-Location).ProviderPath
+    $native.WorkingDirectory = $WorkingDirectory
     $native.UseShellExecute = $false
     $native.RedirectStandardOutput = $true
     $native.RedirectStandardError = $true

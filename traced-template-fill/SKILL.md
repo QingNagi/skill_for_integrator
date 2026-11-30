@@ -28,7 +28,7 @@ metadata:
 
 用当前宿主已加载的本文件所在目录定位入口，保持用户的工作目录。Windows 的 CMD 或 PowerShell 调用同级 `run.cmd`，Git Bash 和 Linux 用 `bash run.sh` 并给出启动脚本的完整路径。以下统一写作 `DI`。已提供匹配运行时的电脑，首次业务调用自行部署，下次复用。输入可以是任意可读目录里的文件。
 
-任务记录仍在当前目录的 `整合输出/`，便于审核、追溯和回退。**草稿和终稿默认交付到模板所在目录**（每份文件名如 `记录_草稿.docx`、`记录_终稿.docx`）；模板目录不可写或用户要求时，用 `--delivery workspace` 放到发起任务的工作目录，用 `--delivery job` 只留在任务目录。默认只交付 DOCX，不另出 `.doc`；用户要求 PDF/MD/Excel、或要求与所提供的 `.doc` 模板同格式时，在 `final` 加 `--format`：`pdf`、`md`、`xlsx`、`original`（与模板同扩展名）、`doc`、`rtf`，多项用逗号分隔。任务目录始终保留 DOCX 主稿，交付副本只放用户要求的格式。
+任务记录在当前目录的 `整合输出/`。交付副本默认放在模板旁，可用 `--delivery workspace` 改到任务发起目录或 `--delivery job` 仅用任务目录。定稿默认交付 DOCX。用户指定格式时传入 `final --format`，多项用逗号分隔。交付格式、图片附件和报告见[交付文件规范](references/delivery.md)。
 
 输入路径给全时，在当前工作目录直接运行步骤 2，所有 -s 参数只列本次获准的来源。只给文件名时，用一次 `DI find 名称… --exact --dir 目录`，出现同名或批次不明时列出完整路径请用户选。读取和操作限于用户指定的来件与本任务。本技能通过宿主已有的本地命令权限运行。启动器按需读取平台配置、创建本任务输出并调用已安装的转换器，所有授权沿用当前宿主设置。模板、原始规范和实测表各有不同用途。**Excel 工作表可以直接作为规范表来源传给 `-s`**：技能会按表头识别参数、条件、极值和单位，并让批注链接回到原工作表的行/单元格；不需要先生成 Word 参数表。
 
@@ -57,7 +57,7 @@ metadata:
 
 **用户本人启动出稿**。用户要求交接、独立出稿或硬性限制出稿后调用次数时，首次命令用 `DI batch run 清单.json --handoff --json --task "用户原话"`。按返回的问题收集回答，通过 `batch answer … --handoff --json` 续办。收到 `handoff_ready / handoff_to_user` 后，把 `launcher` 指向的“出稿”脚本路径交给用户，并结束对话。审核人在另一个交互窗口运行它，逐条确认屏幕上的决定。后续若有人提问，用新的一轮对话读取交付清单。
 
-出稿时已回查源数据、回读写入的 Word 内容并检查文档结构。首次出稿后按返回清单答复；只有用户要求的转换、修订或明确的自检问题才启动额外操作。JSON 的 `verification` 说明实际检查数、差异和跳过范围。出现明确的结构故障或用户要求专门检查时使用 `doctor --selfcheck`。
+出稿时已核对来源、回读写入内容并检查 Word 结构。成功时直接用 `message` 和实际路径交付。返回明确的缺件、差异或用户要求修订时才继续。JSON 的 `verification` 说明检查数、差异和跳过范围。专项结构检查用 `doctor --selfcheck`。
 
 ### 执行边界：不要让 Agent 另写脚本改文档
 
@@ -72,7 +72,7 @@ metadata:
 | 同一行出现多条重复批注 | 技能每行只发一条【规范】和一条【实测】；不要逐格加批注 |
 | 草稿在 Word 里右侧有粉色/灰色批注气球，看起来表格被挤窄或超出 | 这是批注显示，不是表格宽度；终稿已无批注。让用户“审阅→显示标记→取消批注”或用终稿查看，不要改表宽 |
 | 草稿和终稿要放到模板旁 | 默认 `--delivery beside`；需要时 `workspace`/`job`，不要手工复制 |
-| 用户要 PDF/Markdown/Excel，或要跟 `.doc` 模板同格式 | `final --format pdf/md/xlsx/original`；交付副本只放请求格式，任务目录保留 DOCX 主稿。不要手工另存或转换 |
+| 用户指定终稿格式 | 按[交付文件规范](references/delivery.md)调用 `final --format`，从返回结果取实际文件与配套图片 |
 | 文件带“网络下载”保护标记 | 先请用户同意，再运行 `DI unblock 文件`；原件内容不变 |
 | 只想看源文件某一段 | 用 `DI show 任务目录 引用`；不要写脚本解析源文件 |
 
@@ -95,7 +95,7 @@ JSON 模式下，待答、受阻和正常完成均返回 0。读取 JSON 决定�
 - 所有 `answer --user-quote` 都登记为 Agent 转述。来源、规范适用、OCR、样品对应等关键决定应使用用户的实际回答。严格模式接受审核人署名的直接 Word 回复或审核人亲自在交互终端运行的 `DI confirm 任务目录`。请审核人完成这一步。
 - `draft --defaults`、`draft --discard-edits`、`answer --remember`、`final --accept-unverified` 均需用户明确授权该操作，并原样填写 `--user-quote`。保留待核内容时写清接受范围。
 - 审核人可在 Word 中直接改动草稿、回复或添加批注。用 `DI review 任务目录` 读取反馈；通过 `set`、`add-section` 或 `add-op` 修正规划，再生成新草稿。保留草稿旁快照目录，以便打开批注链接。
-- 用户明确确认定稿后运行 `DI final 任务目录 --json`；需严格核对时加 `--require-signed`。按用户选择保留或移除模板和审核人批注。默认只交付 DOCX；用户要求 md/pdf/xlsx 或原模板格式时加 `--format md`、`--format pdf`、`--format xlsx`、`--format original`，交付副本只放这些格式，任务目录保留 DOCX 主稿。
+- 用户确认定稿后运行 `DI final 任务目录 --json`。严格定稿加 `--require-signed`。按用户选择保留或移除模板和审核人批注。只有 `final_ready` 表示本轮完整交付。遇到 `partial`，列出实际文件及缺件原因。[交付文件规范](references/delivery.md)
 
 ## Available Scripts · 脚本
 

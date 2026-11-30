@@ -23,7 +23,7 @@
 | `add-op <任务目录> JSON\|@文件` | 高级手工操作 | |
 | `draft <任务目录>` | 生成带批注草稿（v1、v2…），尝试合并上一版人工修改 | `--check` 用办公软件验证；`--defaults` 仅用于已获同意的默认草稿；`--discard-edits` 仅在用户要求舍弃上版人工修改时使用 |
 | `review <任务目录>` | 读取审核人批注与修改 | |
-| `final <任务目录>` | 生成终稿（默认只交付 DOCX 到模板旁） | `--format original,doc,pdf,rtf,md,xlsx` 决定交付副本的格式；不写只交付 DOCX。`original`=与模板同扩展名。任务目录始终保留 DOCX 主稿。`--reviewer-comments drop\|keep` `--template-comments keep\|drop`（模板批注）；`--strip-template-comments` `--draft 指定草稿` `--accept-unverified`（带着未核项定稿，登记到 终稿遗留项.md；须用户明确同意）。终稿前会先做收件人视角检查，不通过则不出正式稿，清单见 终稿拦截清单.md |
+| `final <任务目录>` | 生成终稿，默认交付 DOCX 到模板旁 | `--format` 选择交付副本格式，取值见[交付文件规范](delivery.md)。`--reviewer-comments drop\|keep` 和 `--template-comments keep\|drop` 设置批注。`--draft` 指定审核草稿。`--accept-unverified` 须用户明确同意，接受范围记录在终稿遗留项。定稿前的拦截原因见 `终稿拦截清单.md` |
 | `confirm <任务目录>` | 审核人在自己的交互终端确认受保护问题 | 按屏幕提示逐项输入选项号，回车跳过。登记本次选项、时间、进程所属系统账户和输入指纹。 |
 | `status <任务目录>` | 任务状态 | |
 | `profile` | 查看/生成排版规范 | `--text "要求"` `--save 名称` `--name 名称` |
@@ -85,7 +85,7 @@ DI batch answer "返回的批量任务.json" B1=2 B2=2 --user-quote "审核人�
   <目标名>_草稿.docx           默认交付副本（带批注，旁边有 源文件快照/）
   <目标名>_终稿.docx           默认交付副本（无批注）；请求其他格式时改为对应文件
 ```
-`--delivery beside` 是默认；模板目录不可写时加 `workspace`（发起任务的工作目录）或 `job`（只留任务目录）。默认只交付 DOCX；`--format` 指定交付副本格式（`original`=与模板同扩展名），不写只交付 DOCX；任务目录始终保留 DOCX 主稿。XLSX 是“正文 + 各 Word 表格”的导出工作簿。手工改交付副本不会回写任务目录，下一版草稿会覆盖同名交付文件。
+`--delivery beside` 是默认。模板目录不可写时可用 `workspace` 或 `job`。审核人可以编辑较新的交付草稿，`review` 会读取相应版本。实际交付格式、目录与部分失败的返回见[交付文件规范](delivery.md)。
 
 ## 兼容性
 - 读写核心只用 Python 标准库（3.10+），生成的 docx 采用 Word 自身的写法（批注、超链接、书签、表格），

@@ -186,7 +186,7 @@ def delivery_message(result, version=None):
              "来源快照：%s（批注里的原文链接指向这里，请与草稿一起保留）" % snapshots]
     if draft != result["draft"]:
         lines.append("任务目录副本：%s" % result["draft"])
-        lines.append("如直接在交付副本上改过内容，定稿时用 `final <任务目录> --draft \"%s\"` 指定该副本。" % draft)
+        lines.append("如直接修改了交付副本，请在定稿时把它的完整路径传给 `final` 的 `--draft` 参数。")
     holds = "；".join("%s %d 格" % (h["reason"], h["count"]) for h in summary.get("hold_reasons", []))
     lines.append("实测已填 %d 格，留空 %d 格%s。" % (summary.get("measurement_fills", 0), summary.get("measurement_holds", 0),
                                                  "（%s）" % holds if holds else ""))

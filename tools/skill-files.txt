@@ -6,6 +6,7 @@ config/rules/learned.json
 config/rules/test-data.json
 config/wheels.lock.json
 references/commands.md
+references/delivery.md
 references/examples.md
 references/manual-operations.md
 references/rules-and-questions.md

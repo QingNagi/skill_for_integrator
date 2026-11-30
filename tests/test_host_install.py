@@ -33,7 +33,8 @@ class HostInstallTests(unittest.TestCase):
             with self.subTest(windows=windows), patch.object(deploy, "WINDOWS", windows):
                 with patch.dict(os.environ, {key: str(base)}, clear=True):
                     self.assertEqual(deploy.runtime_cache(), base / NAME / "offline")
-        with patch.object(deploy, "WINDOWS", True), patch.dict(os.environ, {}, clear=True):
+        with (patch.object(deploy, "WINDOWS", True), patch.dict(os.environ, {}, clear=True),
+              patch.object(deploy, "windows_local_data", return_value=None)):
             with self.assertRaisesRegex(ValueError, "DI_RUNTIME_DIR or DI_CACHE_DIR"):
                 deploy.runtime_cache()
 
@@ -60,6 +61,8 @@ class HostInstallTests(unittest.TestCase):
         if local:
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(Path(result.stdout.decode("utf-8").strip()), Path(local) / NAME / "offline")
+            with patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(deploy.runtime_cache(), Path(local) / NAME / "offline")
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b"DI_RUNTIME_DIR or DI_CACHE_DIR", result.stderr)

@@ -19,7 +19,7 @@ import os
 import re
 import shutil
 import sys
-import tempfile
+import tarfile
 import time
 import zipfile
 from pathlib import Path
@@ -31,6 +31,7 @@ SKILL = REPO / "traced-template-fill"
 WINDOWS = os.name == "nt"
 sys.path.insert(0, str(HERE.parent))
 import build_offline_bundle as bundle  # noqa: E402
+from deploy import temporary_stage  # noqa: E402
 
 TOP = bundle.TOP
 PAYLOAD_KEEP = ("runtime/", "vendor/", "assets/", "THIRD_PARTY_NOTICES.md", "runtime-bom.cdx.json")
@@ -128,10 +129,10 @@ def _digest_path(path):
     return Path(str(path) + ".sha256")
 
 
-def _record_digest(path):
+def _record_digest(path, expected=None):
     """为一个运行时包写独立摘要（发布时生成，复用时不改写）。"""
     sidecar = _digest_path(path)
-    text = "%s  %s\n" % (sha256_of(path), Path(path).name)
+    text = "%s  %s\n" % (expected or sha256_of(path), Path(path).name)
     for attempt, delay in enumerate((0.05, 0.1, 0.2, 0.4, 0.8, None)):
         try:
             sidecar.write_text(text, encoding="ascii")
@@ -142,19 +143,19 @@ def _record_digest(path):
             time.sleep(delay)
 
 
-def _verify_digest(path):
+def _verify_digest(path, actual=None):
     """返回 True/False；没有独立摘要文件时返回 None。"""
     sidecar = _digest_path(path)
     if not sidecar.is_file():
         return None
     try:
         text = sidecar.read_text(encoding="ascii").strip()
-    except OSError:
+    except (OSError, UnicodeError):
         return False
     parts = text.split()
     if not parts or not re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
         return False
-    return parts[0].lower() == sha256_of(path)
+    return parts[0].lower() == (actual if actual is not None else sha256_of(path))
 
 
 def _validate_zip(path, label):
@@ -203,14 +204,40 @@ def _extract_kit_payload(kit_path, destination):
         raise LocalReleaseError("运行时包已损坏，请重新获取 release 目录：%s（%s）" % (kit_path, exc)) from None
 
 
-def _kit_manifest(kit_path):
+def _kit_manifest(kit_path, arch):
     try:
-        with zipfile.ZipFile(kit_path) as archive:
-            data = archive.read(TOP + "/offline-runtime/payload.zip")
-        with zipfile.ZipFile(io.BytesIO(data)) as payload:
-            return payload.read(TOP + "/runtime/skill-files.json")
-    except (KeyError, OSError, zipfile.BadZipFile):
+        if arch == "win64":
+            with zipfile.ZipFile(kit_path) as archive:
+                data = archive.read(TOP + "/offline-runtime/payload.zip")
+            with zipfile.ZipFile(io.BytesIO(data)) as payload:
+                return payload.read(TOP + "/runtime/skill-files.json")
+        with tarfile.open(kit_path, "r|gz") as outer:
+            for member in outer:
+                if member.name != TOP + "/offline-runtime/payload.tar.gz" or not member.isfile():
+                    continue
+                with outer.extractfile(member) as stream, tarfile.open(fileobj=stream, mode="r|gz") as payload:
+                    for entry in payload:
+                        if entry.name == "runtime/skill-files.json" and entry.isfile() and entry.size <= 65536:
+                            with payload.extractfile(entry) as manifest:
+                                return manifest.read()
+                break
+    except (KeyError, OSError, EOFError, zipfile.BadZipFile, tarfile.TarError):
         return None
+
+
+def _copy_verified_kit(source, target, expected):
+    if source == target:
+        if _verify_digest(target, expected) is None:
+            _record_digest(target, expected)
+        return
+    if target.is_file() and _verify_digest(target, expected) and sha256_of(target) == expected:
+        return
+    with temporary_stage(target.parent) as temporary:
+        staged = temporary / target.name
+        shutil.copyfile(source, staged)
+        if sha256_of(staged) != expected:
+            raise LocalReleaseError("运行时包在校验后发生变化：%s" % source)
+        _publish_kit(staged, target)
 
 
 def _candidate_caches():
@@ -315,7 +342,7 @@ def _replace_with_retry(source, target):
             time.sleep(delay)
 
 
-def _publish_windows_kit(built, output):
+def _publish_kit(built, output):
     _replace_with_retry(built, output)
     _record_digest(output)
 
@@ -323,29 +350,26 @@ def _publish_windows_kit(built, output):
 def _refresh_windows_kit(source_kit, output_path, arch):
     """用已有运行时包内的运行时部分 + 当前源码清单生成新的 Windows 运行时包。"""
     output_path = Path(output_path)
-    with tempfile.TemporaryDirectory(dir=str(output_path.parent)) as tmp:
-        tmp = Path(tmp)
+    with temporary_stage(output_path.parent) as tmp:
         _extract_kit_payload(source_kit, tmp)
         if not pins_match(tmp):
             return False
-        with tempfile.TemporaryDirectory(dir=str(output_path.parent)) as stage:
-            stage = Path(stage)
+        with temporary_stage(output_path.parent) as stage:
             payload = stage / "payload.zip"
             required, digest = _write_payload(payload, tmp, arch)
             rebuilt = stage / runtime_archive_name(arch)
             _write_windows_kit(rebuilt, payload, tmp, required, digest)
-            _publish_windows_kit(rebuilt, output_path)
+            _publish_kit(rebuilt, output_path)
     return True
 
 
 def _build_windows_kit_from_payload(payload_root, release_dir, arch):
-    with tempfile.TemporaryDirectory(dir=str(release_dir)) as stage:
-        stage = Path(stage)
+    with temporary_stage(release_dir) as stage:
         payload = stage / "payload.zip"
         required, digest = _write_payload(payload, payload_root, arch)
         built = stage / runtime_archive_name(arch)
         _write_windows_kit(built, payload, payload_root, required, digest)
-        _publish_windows_kit(built, release_dir / runtime_archive_name(arch))
+        _publish_kit(built, release_dir / runtime_archive_name(arch))
 
 
 def _other_version_kits(release_dir, arch):
@@ -369,8 +393,23 @@ def ensure(release_dir, version=None, runtime_kit=None, runtime_sha256=None,
     返回 (manifest 路径, 是否带运行时, 说明列表)。
     """
     version = version or skill_version()
+    if version in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_.-]+", version):
+        raise LocalReleaseError("版本标记只允许字母、数字、点、连字符和下划线。")
     arch = host_arch()
     release_dir = Path(release_dir).resolve()
+    input_dir = release_dir
+    published_manifest = release_dir / ("SHA256SUMS-%s.txt" % version)
+    if published_manifest.is_file():
+        try:
+            published = any(line.endswith("  deploy.py") for line in published_manifest.read_text("ascii").splitlines())
+        except (OSError, UnicodeError) as exc:
+            raise LocalReleaseError("无法读取发布清单：%s（%s）" % (published_manifest, exc)) from None
+        if published:
+            # The formal inventory also authenticates its installer and archives.
+            release_dir = release_dir / ".oneclick"
+            published_kit = input_dir / runtime_archive_name(arch)
+            if runtime_kit is None and published_kit.is_file() and not source_only:
+                runtime_kit = published_kit
     release_dir.mkdir(parents=True, exist_ok=True)
     notes = []
     if runtime_sha256 and not runtime_kit:
@@ -380,7 +419,6 @@ def ensure(release_dir, version=None, runtime_kit=None, runtime_sha256=None,
     bundle.build(str(release_dir), version, "source")
     if not source_zip.is_file():
         raise LocalReleaseError("源码包生成失败：" + str(source_zip))
-    _validate_zip(source_zip, "源码包")
 
     runtime_path = release_dir / runtime_archive_name(arch)
     runtime_ok = False
@@ -392,42 +430,42 @@ def ensure(release_dir, version=None, runtime_kit=None, runtime_sha256=None,
         runtime_kit = Path(runtime_kit).resolve()
         if not runtime_kit.is_file():
             raise LocalReleaseError("指定的运行时包不存在：" + str(runtime_kit))
-        state = _verify_digest(runtime_kit)
+        verified_digest = sha256_of(runtime_kit)
+        state = _verify_digest(runtime_kit, verified_digest)
         if state is False:
             raise LocalReleaseError("指定的运行时包校验失败（与同名 .sha256 不符）：%s" % runtime_kit)
         if runtime_sha256:
             if not re.fullmatch(r"[0-9a-fA-F]{64}", runtime_sha256):
                 raise LocalReleaseError("--runtime-sha256 格式无效")
-            if sha256_of(runtime_kit).lower() != runtime_sha256.lower():
+            if verified_digest != runtime_sha256.lower():
                 raise LocalReleaseError("指定的运行时包 SHA-256 与 --runtime-sha256 不符：%s" % runtime_kit)
         elif state is None:
             raise LocalReleaseError("指定的运行时包缺少独立摘要文件（同名 .sha256），无法校验；"
                                     "请一并提供，或用 --runtime-sha256 指定摘要：%s" % runtime_kit)
-        if runtime_kit != runtime_path:
-            shutil.copyfile(runtime_kit, runtime_path)
-        _record_digest(runtime_path)
-        notes.append("使用指定运行时包（独立摘要已校验）：%s" % runtime_kit)
+        if _kit_manifest(runtime_kit, arch) == want:
+            _copy_verified_kit(runtime_kit, runtime_path, verified_digest)
+            notes.append("使用指定运行时包（独立摘要已校验）：%s" % runtime_kit)
+        elif arch == "win64" and _refresh_windows_kit(runtime_kit, runtime_path, arch):
+            notes.append("已按当前源码刷新指定运行时包（独立摘要已校验）")
+        else:
+            raise LocalReleaseError("指定运行时包与当前源码不匹配，请提供同一构建的运行时包。")
         runtime_ok = True
-        if _kit_manifest(runtime_path) != want:
-            if _refresh_windows_kit(runtime_path, runtime_path, arch):
-                notes.append("已按当前源码刷新指定运行时包")
-            else:
-                runtime_ok = False
-                notes.append("指定运行时包的组件与当前源码不匹配，未采用")
     elif arch != "win64":
         if runtime_path.is_file() and _verify_digest(runtime_path) is True:
+            if _kit_manifest(runtime_path, arch) != want:
+                raise LocalReleaseError("Linux 运行时包与当前源码不匹配，请提供同一构建的运行时包。")
             runtime_ok = True
             notes.append("使用已校验的 Linux 运行时包：" + runtime_path.name)
         elif runtime_path.is_file():
-            notes.append("Linux 运行时包缺少有效独立摘要，未使用；"
-                         "请把官方包及其 .sha256 一起放入 %s。" % release_dir)
+            raise LocalReleaseError("Linux 运行时包缺少有效独立摘要；"
+                                    "请把官方包及其 .sha256 一起放入 %s。" % release_dir)
         else:
             notes.append("未找到 %s；请把官方构建的 Linux 运行时包放入 %s。"
                          % (runtime_archive_name(arch), release_dir))
     else:
         if runtime_path.is_file():
             state = _verify_digest(runtime_path)
-            if state is True and _kit_manifest(runtime_path) == want:
+            if state is True and _kit_manifest(runtime_path, arch) == want:
                 runtime_ok = True
                 notes.append("复用已校验的运行时包：" + runtime_path.name)
             elif state is True:
@@ -438,7 +476,7 @@ def ensure(release_dir, version=None, runtime_kit=None, runtime_sha256=None,
                     notes.append("同版本运行时包与当前源码不匹配，未采用")
             else:
                 reason = "校验失败" if state is False else "缺少独立摘要"
-                found, label = find_runtime_payload(release_dir)
+                found, label = find_runtime_payload(input_dir)
                 if found is not None:
                     _build_windows_kit_from_payload(found, release_dir, arch)
                     runtime_ok = True
@@ -448,13 +486,13 @@ def ensure(release_dir, version=None, runtime_kit=None, runtime_sha256=None,
                                             "请重新获取 release 目录（需同时保留 .sha256 文件）：%s"
                                             % (reason, runtime_path))
         else:
-            found, label = find_runtime_payload(release_dir)
+            found, label = find_runtime_payload(input_dir)
             if found is not None:
                 _build_windows_kit_from_payload(found, release_dir, arch)
                 runtime_ok = True
                 notes.append("从 %s 生成运行时包" % label)
             else:
-                others = _other_version_kits(release_dir, arch)
+                others = _other_version_kits(input_dir, arch)
                 if others:
                     if not reuse_previous:
                         notes.append("发现其他版本的运行时包，默认不使用：%s；"
@@ -485,9 +523,12 @@ def ensure(release_dir, version=None, runtime_kit=None, runtime_sha256=None,
     entries = [source_zip]
     if runtime_ok and runtime_path is not None and runtime_path.is_file():
         entries.append(runtime_path)
-    manifest = release_dir / ("SHA256SUMS-%s.txt" % version)
+    manifest = release_dir / ("SHA256SUMS-%s-oneclick.txt" % version)
     lines = ["%s  %s\n" % (sha256_of(path), path.name) for path in sorted(entries, key=lambda item: item.name)]
-    manifest.write_text("".join(lines), encoding="ascii")
+    with temporary_stage(release_dir) as temporary:
+        staged = temporary / manifest.name
+        staged.write_text("".join(lines), encoding="ascii")
+        _replace_with_retry(staged, manifest)
     return manifest, runtime_ok, notes
 
 

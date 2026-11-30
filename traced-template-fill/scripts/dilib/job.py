@@ -1,20 +1,5 @@
 # -*- coding: utf-8 -*-
-"""任务目录管理。
-
-<输出根目录>/                       默认 = 发起命令的工作目录/整合输出
-  _缓存/                            解析结果与格式转换缓存（多任务共享，按内容哈希）
-  <目标名>_<时间>/                  一个任务
-    job.json                        任务信息（目标、源文件、任务描述、排版规范、输出格式、交付位置）
-    plan.json  questions.json  questions.md  answers.json  manual_ops.json
-    草稿/<目标名>_草稿_v1.docx       带批注草稿（批注含可点击的原文链接）
-    草稿/源文件快照/                 源文件副本（含定位书签），批注链接指向这里
-    草稿/.原始/                      草稿生成时的原样副本（定稿时用于比对人工修改）
-    终稿/<目标名>_终稿.docx (.doc/.pdf/.md)
-    审核报告.md                      逐项来源、未填项、警告
-
-交付副本默认写到模板所在目录：<目标名>_草稿.docx、<目标名>_终稿.docx 和 源文件快照/。
---delivery workspace 改到发起任务的工作目录，--delivery job 只留在任务目录。
-"""
+"""管理任务状态、按内容共用的解析缓存和草稿版本。"""
 from __future__ import annotations
 
 import datetime

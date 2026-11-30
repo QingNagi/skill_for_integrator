@@ -4,8 +4,8 @@
 # 需要本机 Python 3.10+；完整离线能力请把官方 Linux 运行时包放入 release/<版本>/。
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null || {
+python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null || {
     printf '%s\n' "需要 Python 3.10+。可先在有 Python 的电脑生成 release 产物，或安装系统 Python。" >&2
     exit 1
 }
-exec python3 -B -X utf8 "$here/tools/offline/install_local.py" "$@"
+exec python3 -I -B -X utf8 "$here/tools/offline/install_local.py" "$@"

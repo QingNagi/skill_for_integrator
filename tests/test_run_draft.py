@@ -159,6 +159,35 @@ class RunDraftTests(unittest.TestCase):
         self.assertIn("md", result["errors"][0])
         self.assertIn(result["errors"][0], Path(result["report"]).read_text(encoding="utf-8"))
 
+    def test_failed_delivery_copy_keeps_master_and_reports_partial_until_retry(self):
+        from dilib import delivery
+
+        self.source_section("项目背景")
+        self.run_job("交付冲突", "--draft")
+        job = self.root / "交付冲突"
+        blocked_file = self.root / "交接模板_终稿.md"
+        blocked_file.mkdir()
+        args = ["final", str(job), "--format", "md", "--template-comments", "drop",
+                "--json", "--strict-exit"]
+        with contextlib.redirect_stdout(io.StringIO()) as output, \
+                patch.object(delivery, "_copy_snapshots", wraps=delivery._copy_snapshots) as snapshots:
+            code = cli.main(args)
+        result = json.loads(output.getvalue())
+        self.assertEqual((code, result["status"]), (2, "partial"))
+        self.assertEqual([Path(path).suffix for path in result["files"]], [".docx", ".md"])
+        self.assertEqual(result["delivered"], [])
+        self.assertEqual(result["delivered_draft"], str(self.root / "交接模板_草稿.docx"))
+        self.assertIn(blocked_file.name, result["errors"][0])
+        self.assertIn("交付副本", Path(result["report"]).read_text(encoding="utf-8"))
+        self.assertFalse(list(self.root.glob("*.di-tmp-*")))
+        snapshots.assert_not_called()
+
+        blocked_file.rmdir()
+        retried = json.loads(self.invoke(*args))
+        self.assertEqual(retried["status"], "final_ready")
+        self.assertEqual(retried["delivered"], [str(blocked_file)])
+        self.assertTrue(blocked_file.is_file())
+
     def test_final_markdown_preserves_subscripts_and_superscripts_in_paragraphs(self):
         text = ('<w:p><w:r><w:t>面积 m</w:t></w:r>'
                 '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2</w:t></w:r>'
