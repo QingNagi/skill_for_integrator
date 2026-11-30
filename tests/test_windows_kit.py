@@ -66,6 +66,14 @@ class WindowsKitTests(unittest.TestCase):
                 self.assertTrue(candidates[0] == candidates[1], "Candidate bytes differ across timestamp changes")
                 prefix = kit.bundle.TOP + ("/offline-runtime/" if runtime_only else "/")
                 with zipfile.ZipFile(io.BytesIO(candidates[0])) as outer:
+                    if runtime_only:
+                        self.assertTrue(all(name.startswith(prefix) for name in outer.namelist()))
+                    else:
+                        for name in ("SKILL.md", "README.md", "run.cmd", "payload.sha256"):
+                            self.assertIn(prefix + name, outer.namelist())
+                        section = "收到一个技能附件时"
+                        self.assertIn(section, outer.read(prefix + "SKILL.md").decode("utf-8"))
+                        self.assertIn("## " + section, outer.read(prefix + "README.md").decode("utf-8"))
                     with zipfile.ZipFile(io.BytesIO(outer.read(prefix + "payload.zip"))) as payload:
                         for member in outer.infolist() + payload.infolist():
                             self.assertEqual(member.date_time, (1980, 1, 1, 0, 0, 0))

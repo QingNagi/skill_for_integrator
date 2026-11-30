@@ -22,9 +22,12 @@ cleanup() {
 trap cleanup EXIT
 export HOME="$test_dir/home"
 unset DI_CACHE_DIR DI_NO_VENDOR DI_OCR PYTHONPATH PYTHONHOME
-mkdir -p "$HOME" "$input"
-tar -xzf "$kit_dist/$archive" -C "$test_dir"
-kit="$test_dir/traced-template-fill"
+skills="$test_dir/验收项目/.agents/skills"
+mkdir -p "$HOME" "$input" "$skills"
+tar -xzf "$kit_dist/$archive" -C "$skills"
+kit="$skills/traced-template-fill"
+grep -Fq '收到一个技能附件时' "$kit/SKILL.md"
+grep -Fxq '## 收到一个技能附件时' "$kit/README.md"
 entry="$kit/run.sh"
 read -r digest < "$kit/payload.sha256"
 metrics="$test_dir/samples.tsv"
