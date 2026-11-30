@@ -149,7 +149,8 @@ class OfficeStagingTests(unittest.TestCase):
             def launch(command, **options):
                 work = Path(options["cwd"])
                 workspaces.append(work)
-                self.assertEqual(Path(options["scratch"]), work)
+                self.assertEqual(Path(options["scratch"]), work / "t")
+                self.assertTrue((work / "t").is_dir())
                 self.assertEqual(Path(command[-2]), work / "jobs.txt")
                 self.assertEqual(Path(command[-1]), work / "result.txt")
                 src, dst, scale = fs.read_text(command[-2], encoding="utf-8-sig").strip().split("\t")

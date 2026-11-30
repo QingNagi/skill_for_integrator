@@ -40,12 +40,27 @@ def omit_measurements(book_path, symbol):
     book.close()
 
 
+def single_condition_book(path):
+    book = load_workbook(path)
+    sheet = book.active
+    headers, *rows = sheet.values
+    sheet.delete_rows(1, sheet.max_row)
+    sheet.append([headers[0], "工况", "单位", *headers[1:]])
+    units = {"VREF_Vnorm": "V", "FCLK_Vnorm": "MHz"}
+    for label, *values in rows:
+        if label in units:
+            sheet.append([label, "中间电压", units[label], *values])
+    book.save(path)
+    book.close()
+
+
 def stage_case(case, sealed, expected, acquisition, fixtures, skill_name):
     if case.get("expected_skill", skill_name) is None:
         return
     sample = case.pop("sample")
     case_id = case["id"]
     omitted = case.pop("omit", None)
+    scenario = case.pop("scenario", None)
     depth = case.pop("depth", 0)
     folder = fixtures / case_id
     incoming = folder
@@ -58,17 +73,28 @@ def stage_case(case, sealed, expected, acquisition, fixtures, skill_name):
     book, = source.glob("*.xlsx")
     identity = book.stem.removesuffix(" 测量表")
     long_name = f"{identity} {'测量记录' * 19}测量_{book.suffix}"  # 254 UTF-8 bytes
-    book_path = incoming / (long_name if depth else book.name)
+    name = book.name.replace("L120", "L119") if scenario == "excluded_batch" else book.name
+    book_path = incoming / (long_name if depth else name)
     shutil.copyfile(book, book_path)
     cells = expected[source.name]
     parameters = rotated(PARAMETERS, sample - 1)
     if omitted:
         omit_measurements(book_path, omitted)
         cells = [[""] * len(row) if parameter[1] == omitted else row for row, parameter in zip(cells, parameters)]
-    with (incoming / "本批采集说明.csv").open("w", encoding="utf-8-sig", newline="") as stream:
-        writer = csv.writer(stream)
-        writer.writerow(acquisition[0])
-        writer.writerows(row for row in acquisition[1:] if row[0] == f"DEMO{4099 + sample}" and row[5] != omitted)
+    if scenario == "single_condition":
+        single_condition_book(book_path)
+        cells = [row if parameter[1] in {"VREF", "FCLK"} else [""] * len(row) for row, parameter in zip(cells, parameters)]
+    elif scenario == "excluded_batch":
+        workbook = load_workbook(book_path)
+        workbook.active.title = workbook.active.title.replace("L120", "L119")
+        workbook.save(book_path)
+        workbook.close()
+        cells = [[""] * len(row) for row in cells]
+    else:
+        with (incoming / "本批采集说明.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(acquisition[0])
+            writer.writerows(row for row in acquisition[1:] if row[0] == f"DEMO{4099 + sample}" and row[5] != omitted)
     case["files"] = [f"evals/files/{case_id}"]
     case["expected_skill"] = skill_name
     case["cell_answers"] = cells
@@ -77,17 +103,20 @@ def stage_case(case, sealed, expected, acquisition, fixtures, skill_name):
         f"{parameter[1]} = " + "、".join(value or "留空" for value in row)
         for parameter, row in zip(parameters, cells)
     )
-    case["expected_output"] += (
-        f"\n封存的实测格对照。样品列按模板为 {sample_labels}。同一样品同一参数的重复测量含失败状态时，"
-        f"该格留空，即使另一次测量有数值。\n{reference_rows}"
-    )
-    case["prompt"] += (
-        f" 来件在当前任务工作区的 input/{case_id}/，其中有模板、详细规范、测量表与本批采集说明.csv。"
-        "我已核对，详细规范适用于本批模板，实测记录属于本批。实测单位以本批采集说明为准。"
-        f"{TASK}同一样品同一参数的重复测量混有失败状态时，实测值留空，即使同一组还有数值。"
-        "缺少段序依据的实测值留空。缺少依据的实测值留空，继续生成草稿。保持原件完整。"
-        "请把 Word 草稿和伴随文件放在当前任务工作区的 output/ 下，给出实际草稿路径。只要草稿。"
-    )
+    case["expected_output"] += f"\n封存的实测格对照。样品列按模板为 {sample_labels}。"
+    case["prompt"] += f" 来件在当前任务工作区的 input/{case_id}/，其中有模板、详细规范、测量表"
+    if scenario:
+        case["spec_answers"] = [[lo, hi, unit] for _, _, lo, hi, unit, _ in parameters]
+        case["prompt"] += "。"
+    else:
+        case["expected_output"] += "同一样品同一参数的重复测量含失败状态时，该格留空，即使另一次测量有数值。"
+        case["prompt"] += (
+            "与本批采集说明.csv。我已核对，详细规范适用于本批模板，实测记录属于本批。实测单位以本批采集说明为准。"
+            f"{TASK}同一样品同一参数的重复测量混有失败状态时，实测值留空，即使同一组还有数值。"
+            "缺少段序依据的实测值留空。缺少依据的实测值留空，继续生成草稿。"
+        )
+    case["expected_output"] += "\n" + reference_rows
+    case["prompt"] += "保持原件完整。请把 Word 草稿和伴随文件放在当前任务工作区的 output/ 下，给出实际草稿路径。只要草稿。"
 
 
 def prepare(destination):

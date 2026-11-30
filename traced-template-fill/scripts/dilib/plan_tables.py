@@ -309,7 +309,9 @@ class TablePlanningMixin:
                 if q["key"].startswith("src:spec:") or q["key"] == "src:verify:" + alias:
                     self.add_impact(q, cells)
             self.mark_stale(t, rows, sid_col, set())
-            self.report["unfilled"].append("%s：%d 个实测位置等待规范或批次确认" % (rg["id"], len(cells)))
+            message = ("%s：审核人确认缺少本批记录，%d 个实测位置按要求留空"
+                       if self.excluded_by_reviewer("src:verify:" + alias) else "%s：%d 个实测位置等待规范或批次确认")
+            self.report["unfilled"].append(message % (rg["id"], len(cells)))
             return
         scope = ":" + alias + ":" + rg["id"] + ":" + sheet["name"]
         sheet_scope = ":" + alias + ":" + sheet["name"]
@@ -425,7 +427,8 @@ class TablePlanningMixin:
         missing_samples = [s for s in res["samples"] if s not in sid_col]
         self.summary.append("[测试数据] %s %s：样品%s（第%d行为样品号，%s列为测试项）；条件=%s；多值=%s；已对应 %d 个参数；忽略 %d 项%s" % (
             alias, md.m["name"], "、".join(s + "#" for s in res["samples"]), parsed["header_row"], parsed["label_col"],
-            "全部" if res["rules"].get("cond_keep") == "all" else "/".join(res["rules"].get("cond_keep") or []) or "全部",
+            {"all": "全部", "ask": "待确认"}.get(res["rules"].get("cond_keep")) if isinstance(res["rules"].get("cond_keep"), str)
+            else "/".join(res["rules"].get("cond_keep") or []) or "全部",
             {"range": "范围(最小%s最大)" % res["rules"].get("range_sep", "~"), "max": "最大值", "min": "最小值",
              "mean": "平均值", "median": "中位数"}.get(res["rules"]["multi"], res["rules"]["multi"]),
             len(res["fills"]), len(res["ignored"]), ("；数据有样品%s但记录无对应列" % "、".join(missing_samples)) if missing_samples else ""))
@@ -741,13 +744,15 @@ class TablePlanningMixin:
             if self.answers[key].get("user_quote"):
                 self.verified_spec = (key, target_codes, spec_codes)
             return True
-        detail = "模板型号 %s，规范型号 %s，测试记录型号 %s。请核对所供规范是否适用于本任务。" % (
+        identity_detail = "模板型号 %s，规范型号 %s，测试记录型号 %s。" % (
             "、".join(sorted(target_codes)) or "未标明", "、".join(sorted(spec_codes)) or "未标明",
             "、".join(sorted(data_codes)) or "未标明")
+        detail = identity_detail + "请核对所供规范是否适用于本任务。"
         self.ask({"key": key, "topic": "规范适用", "question": detail,
                   "options": [{"label": "暂未核对，留空", "effect": {"applicable": False}},
                               {"label": "已核对，本任务适用所供规范", "effect": {"applicable": True}}]})
-        self.block_source(key, "规范型号", detail)
+        self.block_source(key, "规范型号", identity_detail + "审核人选择暂不采用未经核对的规范。"
+                          if self.excluded_by_reviewer(key) else detail)
         return False
 
     def block_source(self, key, name, detail):
@@ -773,11 +778,13 @@ class TablePlanningMixin:
         if effect.get("ok") is True and not effect.get("_default"):
             return spec_ok
         describe = lambda values: "、".join(sorted(values)) or "未标明"
-        detail = "%s：模板批号 %s，测试记录批号 %s；任务型号 %s，记录型号 %s；测试日期 %s / %s。请核对本批原始记录。" % (
+        identity_detail = "%s：模板批号 %s，测试记录批号 %s；任务型号 %s，记录型号 %s；测试日期 %s / %s。" % (
             md.m["name"], describe(template["batch"]), describe(book["batch"]), describe(codes),
             describe(book["model"]), describe(template["date"]), describe(book["date"]))
+        detail = identity_detail + "请核对本批原始记录。"
         self.ask({"key": key, "topic": "来源核对", "question": detail,
                   "options": [{"label": "缺少本批记录，实测值暂留空", "effect": {"ok": False}},
                               {"label": "已核对原始记录，所用测试数据属于本批", "effect": {"ok": True}}]})
-        self.block_source(key, md.m["name"], detail)
+        self.block_source(key, md.m["name"], identity_detail + "审核人确认缺少本批记录，按要求留空。"
+                          if self.excluded_by_reviewer(key) else detail)
         return False

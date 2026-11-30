@@ -13,37 +13,63 @@ def reward(metrics, overall, detail):
     }}
 
 
+def specification_score(archive, expected):
+    word = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    table = ET.fromstring(archive.read("word/document.xml")).find(word + "body").find(word + "tbl")
+    rows = table.findall(word + "tr")[2:]
+    if len(rows) != len(expected):
+        raise ValueError("Invalid number of specification rows")
+    correct = 0
+    for row, wanted in zip(rows, expected):
+        cells = row.findall(word + "tc")[2:5]
+        correct += sum("".join(t.text or "" for t in cell.iter(word + "t")) == value
+                       for cell, value in zip(cells, wanted))
+    return correct / sum(map(len, expected))
+
+
 def score_artifacts(case, output, compare):
     files = [path for path in output.rglob("*") if path.is_file()]
     if case["expected_skill"] is None:
         score = float(not files)
         return reward({"no_created_artifacts": score}, score, "This request only requires a chat reply.")
 
-    metrics = {"word_cells": 0.0, "required_measurements": 0.0, "required_blank_cells": 0.0}
+    key = case["cell_answers"]
+    total = sum(map(len, key))
+    required = sum(bool(cell) for row in key for cell in row)
+    blanks = total - required
+    metrics = {"word_cells": 0.0}
+    if required:
+        metrics["required_measurements"] = 0.0
+    if blanks:
+        metrics["required_blank_cells"] = 0.0
+    if "spec_answers" in case:
+        metrics["specification_cells"] = 0.0
     docs = [path for path in files if path.suffix.lower() == ".docx" and not path.is_symlink()
             and path.resolve().is_relative_to(output.resolve())
             and {".原始", "源文件快照", "_缓存"}.isdisjoint(path.relative_to(output).parts)]
     if len(docs) != 1:
         return reward(metrics, 0.0, "Expected exactly one delivered Word draft.")
-    key = case["cell_answers"]
     try:
         with ZipFile(docs[0]) as archive:
             if archive.getinfo("word/document.xml").file_size > 2_000_000:
                 return reward(metrics, 0.0, "The draft's document XML exceeds the fixture's size limit.")
+            if "spec_answers" in case:
+                specification = specification_score(archive, case["spec_answers"])
         counts, differences = compare(docs[0], key)
     except (OSError, AttributeError, BadZipFile, ET.ParseError, KeyError, ValueError):
         return reward(metrics, 0.0, "The draft's OOXML or table dimensions are invalid.")
 
-    total = sum(map(len, key))
-    required = sum(bool(cell) for row in key for cell in row)
-    blanks = total - required
     incorrect_required = sum(bool(want) for _, _, _, want in differences)
-    metrics = {
-        "word_cells": (total - len(differences)) / total,
-        "required_measurements": (required - incorrect_required) / required,
-        "required_blank_cells": (blanks - len(differences) + incorrect_required) / blanks,
-    }
-    overall = (metrics["required_measurements"] + metrics["required_blank_cells"]) / 2
+    metrics["word_cells"] = (total - len(differences)) / total
+    if required:
+        metrics["required_measurements"] = (required - incorrect_required) / required
+    if blanks:
+        metrics["required_blank_cells"] = (blanks - len(differences) + incorrect_required) / blanks
+    scores = [value for name, value in metrics.items() if name.startswith("required_")]
+    overall = sum(scores) / len(scores)
+    if "spec_answers" in case:
+        metrics["specification_cells"] = specification
+        overall *= specification
     return reward(metrics, overall, f"Compared {total} cells: {counts['正确填写']} correct values and "
                   f"{counts['正确留空']} correct blanks.")
 

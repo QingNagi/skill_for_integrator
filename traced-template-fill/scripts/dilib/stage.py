@@ -357,9 +357,13 @@ def _publish_html_resources(source, parent):
     fs.write_bytes(source, pattern.sub(lambda match: references[match[0]], html))
 
 
-def publish(source, destination):
+def require_output(source):
     if fs.is_symlink(source) or not fs.is_file(source) or not fs.stat(source).st_size:
         raise OSError("办公软件未生成有效输出")
+
+
+def publish(source, destination):
+    require_output(source)
     parent = Path(os.path.abspath(fs.plain(destination))).parent
     fs.makedirs(parent, exist_ok=True)
     if Path(source).suffix.lower() in {".html", ".htm"}:

@@ -3,10 +3,9 @@
 import io
 import os
 import sys
-import tempfile
 from pathlib import Path
 
-from dilib import _bootstrap
+from dilib import _bootstrap, fs
 from dilib.common import setup_console
 from dilib.read_other import read_pdf
 
@@ -47,7 +46,7 @@ def check():
     # The image contains only synthetic sample text. Generating the PDF locally
     # lets the test distinguish native glyphs from recognized raster text.
     image = root / "assets" / "offline-ocr.png"
-    with tempfile.TemporaryDirectory(prefix="di_check_") as tmp:
+    with fs.temporary_directory(prefix="di_check_") as tmp:
         pdf_path = Path(tmp) / "bilingual.pdf"
         make_sample(image, pdf_path, fallback)
         with pdf_path.open("rb") as stream:

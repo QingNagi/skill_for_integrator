@@ -146,7 +146,7 @@ class VendorIntegrityTests(unittest.TestCase):
             self.assertEqual(calls, [bs.fs.storage(dest), bs.fs.storage(dest)])
             self.assertTrue((dest / "pdfplumber/__init__.py").is_file())
 
-    def test_untrusted_wheel_and_modified_extracted_code_are_rejected(self):
+    def test_untrusted_wheel_is_rejected_and_modified_cache_restored(self):
         spec = fetch.PURE_WHEELS["pypdf"]
         path = Path(fetch.VENDOR) / "py" / spec[0]
         if not path.exists():
@@ -156,13 +156,13 @@ class VendorIntegrityTests(unittest.TestCase):
             dest = Path(bs._unpack(path, spec, cache))
             self.assertEqual(Path(bs._unpack(path, spec, cache)), dest)
             (dest / "unexpected.py").write_text("x=1", encoding="utf-8")
-            with self.assertRaises(ValueError):
-                bs._unpack(path, spec, cache)
-            (dest / "unexpected.py").unlink()
+            self.assertEqual(Path(bs._unpack(path, spec, cache)), dest)
+            self.assertFalse((dest / "unexpected.py").exists())
             module = dest / "pypdf/__init__.py"
+            original = module.read_bytes()
             module.write_bytes(b"#" * module.stat().st_size)
-            with self.assertRaises(ValueError):
-                bs._unpack(path, spec, cache)
+            self.assertEqual(Path(bs._unpack(path, spec, cache)), dest)
+            self.assertEqual(module.read_bytes(), original)
             modified = Path(tmp) / path.name
             modified.write_bytes(b"x" * spec[1])
             with self.assertRaises(ValueError):

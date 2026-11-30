@@ -69,6 +69,7 @@ scripts/dilib/testdata.py
 scripts/dilib/text_patterns.py
 scripts/dilib/textargs.py
 scripts/dilib/verify.py
+scripts/dilib/windows_acl.py
 scripts/dilib/word_converter.py
 scripts/dilib/workflow.py
 scripts/dilib/write_docx.py

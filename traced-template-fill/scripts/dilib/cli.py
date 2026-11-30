@@ -235,8 +235,16 @@ def print_plan(job, plan):
 def cmd_doctor(a):
     from . import selfcheck
     from . import runtime_maintenance as maintenance
+    from . import windows_acl
     if getattr(a, "apply", False) and not getattr(a, "prune", False):
         raise DIError("doctor --apply 须与 --prune 一起使用。")
+    project_cache = getattr(a, "project_cache", None)
+    if project_cache is not None:
+        if getattr(a, "prune", False) or getattr(a, "selfcheck", None):
+            raise DIError("doctor --project-cache 请单独运行。")
+        for ln in windows_acl.directory_lines(project_cache):
+            out(ln)
+        return 0
     if getattr(a, "prune", False):
         result = maintenance.prune(apply=a.apply)
         if result["note"]:
@@ -251,6 +259,8 @@ def cmd_doctor(a):
     hint = maintenance.execution_hint(maintenance.configured_cache())
     if hint:
         out(hint)
+    for ln in windows_acl.directory_lines():
+        out(ln)
     for ln in selfcheck.environment_lines():
         out(ln)
     target = getattr(a, "selfcheck", None)
@@ -1048,6 +1058,7 @@ def main(argv=None):
 
     s = sp.add_parser("doctor", help="检查运行环境；加 --selfcheck 文件 可对 docx/xlsx 做结构自检")
     s.add_argument("--selfcheck", metavar="文件", help="对指定的 docx/xlsx 做 OOXML 结构自检（不依赖办公软件）")
+    s.add_argument("--project-cache", metavar="目录", help="只读检查 Windows 安装、PDF 缓存与指定项目缓存的 DACL 继承")
     s.add_argument("--prune", action="store_true", help="预览旧版私有离线运行时，保留当前、最近和定制版本")
     s.add_argument("--apply", action="store_true", help="清理能够验证且未被使用的旧版运行时")
     s.set_defaults(fn=cmd_doctor)

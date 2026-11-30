@@ -60,6 +60,8 @@ def validate_rules(rules):
                 raise DIError("测试规则 %s 正则无效：%s" % (key, exc)) from exc
             valid = (key != "cond_pattern" or not value or rx.groups == 1) and (
                 key != "token_separator" or (not rx.groups and not rx.search("")))
+        elif key == "condition_headers":
+            valid = isinstance(value, list) and all(isinstance(s, str) and norm_text(s) for s in value)
         elif key in ("preferred_conditions", "delta_prefixes"):
             valid = isinstance(value, list) and all(isinstance(s, str) and s for s in value)
         elif key in ("decimals", "min_sig"):
@@ -154,11 +156,12 @@ def detect_layout(sheet, rules):
                 best, bc = n, c
         lc = bc
     meta = {}
+    condition_headers = [norm_text(name) for name in rules.get("condition_headers", DEFAULT_RULES["condition_headers"])]
     for c, v in enumerate(header):
         if c in sample_cols or c == lc or v is None:
             continue
         k = norm_text(str(v))
-        for key, words in (("unit", ("单位", "unit", "units")), ("condition", ("测试条件", "条件", "condition")), ("min", ("min", "lsl", "下限", "最小", "lolimit", "lowlimit")),
+        for key, words in (("unit", ("单位", "unit", "units")), ("condition", condition_headers), ("min", ("min", "lsl", "下限", "最小", "lolimit", "lowlimit")),
                            ("max", ("max", "usl", "上限", "最大", "hilimit", "highlimit"))):
             if any(k == w_ or k.startswith(w_) for w_ in words):
                 meta[c] = key
@@ -454,6 +457,7 @@ def build(parsed, targets, rules, aliases, answers):
     tested_syms = {norm_sym(t["sym"]): t["sym"] for t in targets if t.get("sym") and not t.get("not_tested")}
     # ---- 条件后缀
     conds = {}
+    spellings = {}
     for b in parsed["blocks"]:
         m = cpat.search(b["label"]) if cpat else None
         b["cond"] = m.group(1) if m else None
@@ -469,16 +473,27 @@ def build(parsed, targets, rules, aliases, answers):
                     and norm_sym(b["label"]) not in syms and norm_sym(b["label"]) not in aliases):
                 b["base"], b["cond"] = base, "Vnorm"
         if b["cond"]:
-            conds[b["cond"]] = conds.get(b["cond"], 0) + 1
+            spelling = spellings.setdefault(b["cond"].casefold(), b["cond"])
+            conds[spelling] = conds.get(spelling, 0) + 1
     keep = rules.get("cond_keep")
     if isinstance(keep, str) and keep not in ("ask", "all"):
         keep = [keep]
+        rules["cond_keep"] = keep
+    if len(conds) == 1 and keep == "ask":
+        # One suffix kind is not a choice between conditions. Adopt it only when no block
+        # declares a different condition in its own condition column.
+        only = next(iter(conds))
+        if all(b["declared_voltage"] <= {only.casefold()} for b in parsed["blocks"]):
+            keep = [only]
+            rules["cond_keep"] = keep
     if conds and keep == "ask":
         names = sorted(conds)
         mid = next((c for pref in rules["preferred_conditions"] for c in names if c.lower() == pref.lower()), names[0])
+        detail = ("测试数据含多个条件后缀（%s）。" % "、".join("%s(%d项)" % (c, conds[c]) for c in names)
+                  if len(names) > 1 else "测试项标签后缀 %s 与工况栏的电压记录不一致。" % names[0])
         questions.append({
             "key": "td:cond", "topic": "测试条件",
-            "question": "测试数据含多个条件后缀（%s）。填写时取哪种条件的结果？" % "、".join("%s(%d项)" % (c, conds[c]) for c in names),
+            "question": detail + "填写时取哪种条件的结果？",
             "options": [{"label": "仅 %s" % mid, "effect": {"rules": {"cond_keep": [mid]}}}] +
                        [{"label": "仅 %s" % c, "effect": {"rules": {"cond_keep": [c]}}} for c in names if c != mid] +
                        [{"label": "全部条件合并取范围", "effect": {"rules": {"cond_keep": "all"}}}],

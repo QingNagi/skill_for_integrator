@@ -109,6 +109,19 @@ jobs:
             python -B -m unittest discover -s tests -p 'test_path_independence.py' -v &&
             python -B -m unittest discover -s tests -p 'test_fs_boundary.py' -v
           } 2>&1 | tee "$RUNNER_TEMP/windows-paths.log"
+      - name: Check inherited ACLs and cold installation using a real Windows short name
+        shell: pwsh
+        env:
+          PYTHONPATH: tests
+          TTF_REQUIRE_SHORT_PATH: '1'
+        run: |
+          # Windows normally generates 8.3 names on the system volume.
+          $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+          $env:TMP = $env:TEMP
+          $env:TMPDIR = $env:TEMP
+          python -B -m unittest -v test_open_issues.InheritedAclTests test_offline_cache_recovery.WindowsShortPathTests 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'windows-paths.log') -Append
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:

@@ -26,10 +26,15 @@ def _linked(st):
     return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
 
 
-def _direct(path):
+def _direct(path, cache=None):
+    """Refuse links within the selected cache. Destructive operations check every ancestor."""
+    if cache is not None and not path.is_relative_to(cache):
+        raise ValueError("路径位于离线缓存外")
     for part in (path, *path.parents):
         if _linked(fs.lstat(part)):
             raise ValueError("路径包含链接或重解析点")
+        if part == cache:
+            break
 
 
 def _metadata(path):
@@ -39,10 +44,10 @@ def _metadata(path):
     return fs.read_text(path, encoding="utf-8").strip()
 
 
-def _receipt(root):
+def _receipt(root, cache=None):
     if not VERSION.fullmatch(root.name):
         raise ValueError("不是私有离线版本目录")
-    _direct(root)
+    _direct(root, cache)
     digest = _metadata(root / MARKER)
     if not DIGEST.fullmatch(digest) or root.name not in (digest, digest[:24]):
         raise ValueError("载荷摘要与目录名不一致")
@@ -113,10 +118,10 @@ def record_install(stage, target, digest):
     stage, target = Path(stage).absolute(), Path(target).absolute()
     if not DIGEST.fullmatch(digest) or target.name not in (digest, digest[:24]) or fs.exists(target):
         raise ValueError("不能为该目标登记新的缓存版本")
-    _direct(stage)
-    _direct(target.parent)
     if not stage.is_relative_to(target.parent) or stage == target.parent:
         raise ValueError("暂存目录必须位于离线缓存内")
+    # A sandbox may traverse ancestors above the granted cache without permission to stat them.
+    _direct(stage, target.parent)
     learned = "config/rules/learned.json" if fs.is_dir(stage / "config") else "rules/learned.json"
     for required in ("SKILL.md", "scripts/di.py", learned):
         if not fs.is_file(stage / required):
@@ -125,20 +130,20 @@ def record_install(stage, target, digest):
               "tree": _tree_digest(stage), "installed_ns": time.time_ns()}
     lock = _lock_path(target, digest)
     if os.path.lexists(lock):
-        _direct(lock)
+        _direct(lock, target.parent)
     fs.touch(lock, exist_ok=True)
     with fs.open(stage / RECEIPT, "x", encoding="utf-8") as stream:
         json.dump(record, stream, ensure_ascii=True)
 
 
 @contextmanager
-def _lock(path, exclusive):
-    _direct(path)
+def _lock(path, exclusive, cache=None):
+    _direct(path, cache)
     if not stat.S_ISREG(fs.lstat(path).st_mode):
         raise ValueError("锁文件异常")
     if os.name == "nt":
         import _winapi
-        handle = _winapi.CreateFile(str(path), 0x80000000, 0 if exclusive else 3, 0, 3, 0, 0)
+        handle = _winapi.CreateFile(str(fs.storage(path)), 0x80000000, 0 if exclusive else 3, 0, 3, 0, 0)
         try:
             yield
         finally:
@@ -158,14 +163,14 @@ def using_runtime(root=ROOT):
         yield
         return
     try:
-        rec = _receipt(root)
+        rec = _receipt(root, cache=root.parent)
     except (OSError, ValueError, RuntimeError):
         # A moved or unmanaged installation is never eligible for pruning.
         yield
         return
     with ExitStack() as stack:
         try:
-            stack.enter_context(_lock(_lock_path(root, rec["digest"]), exclusive=False))
+            stack.enter_context(_lock(_lock_path(root, rec["digest"]), exclusive=False, cache=root.parent))
         except (OSError, ValueError) as exc:
             raise RuntimeUnavailable("离线版本锁暂不可用，请重新运行离线启动器。%s" % exc) from exc
         yield

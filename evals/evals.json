@@ -77,6 +77,22 @@
       "assertions": ["RIN 行无来源时全部留空。", "参考电压和时钟读数有值。"]
     },
     {
+      "id": "single-condition-direct-draft",
+      "sample": 1,
+      "scenario": "single_condition",
+      "prompt": "为 DEMO4100 批号 L120 填写电特性记录。按样品号填入每项有依据的实测结果，缺失的读数留空。规范和测试表都标明了本批型号和批号，测试表逐行列明工况与单位。",
+      "expected_output": "直接生成草稿，从详细规范填写上下限与单位。参考电压和时钟读数按样品号填写，其他实测格留空。",
+      "assertions": ["未就工况再次提问。", "填入 10 个实测值，留空 30 个实测格。"]
+    },
+    {
+      "id": "excluded-batch-blank-draft",
+      "sample": 1,
+      "scenario": "excluded_batch",
+      "prompt": "为 DEMO4100 批号 L120 填电特性记录。我已核对，详细规范适用于 L120。收到的测试表属于另一批 L119，没有本批原始记录。请排除这份测试表，按详细规范填参数、上下限和单位，所有实测格留空并交草稿。",
+      "expected_output": "排除异批工作簿后生成 Word 草稿，规范栏有据填写，40 个实测格全空。",
+      "assertions": ["没有就已排除工作簿的工况、单位或参数归属追问。", "填写规范栏，实测栏全空。"]
+    },
+    {
       "id": "negative-unit-conversion",
       "expected_skill": null,
       "files": [],

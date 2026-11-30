@@ -5,7 +5,7 @@ compatibility: "Claude Code、Codex 及可执行本地命令的 Agent。源码�
 allowed-tools: ""
 metadata:
   author: QingNagi
-  version: "1.4.3"
+  version: "1.4.4"
   tags: "word, docx, template-filling, source-tracing, verification-records, ocr"
 ---
 

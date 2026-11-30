@@ -2,10 +2,10 @@
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
+import secrets
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import zipfile
 from contextlib import contextmanager
@@ -28,6 +28,25 @@ def install_lock(parent):
         yield
     finally:
         _winapi.CloseHandle(handle)
+
+
+@contextmanager
+def staging_directory(parent):
+    """A fresh stage below the cache. tempfile asks for mode 0o700, which CPython 3.13+ turns into a
+    protected Windows DACL; the published runtime would keep that ACL instead of the cache's."""
+    for _ in range(100):
+        stage = parent / (".di-" + secrets.token_hex(6))
+        try:
+            stage.mkdir(mode=0o777 if os.name == "nt" else 0o700)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise FileExistsError("Cannot create a staging directory in " + str(parent))
+    try:
+        yield stage
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 def missing(root, files):
@@ -67,9 +86,12 @@ def install(payload, target, digest, required):
                 return
         else:
             repair = None
-        with tempfile.TemporaryDirectory(prefix=".di-", dir=parent) as temp:
+        with staging_directory(parent) as temp:
             stage = Path(temp) / "skill"
             stage.mkdir()
+            # Compare canonical member paths but pass the same user-selected spelling of stage
+            # and target to the maintenance receipt, which also checks their parent relationship.
+            root = stage.resolve(strict=True)
             with payload.open("rb") as stream:
                 if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
                     raise ValueError("SHA256 mismatch: " + str(payload))
@@ -79,8 +101,8 @@ def install(payload, target, digest, required):
                         parts = PurePosixPath(entry.filename).parts
                         if not parts or parts[0] != "traced-template-fill" or len(parts) < 2 or ".." in parts:
                             raise ValueError("Invalid archive member: " + entry.filename)
-                        path = stage.joinpath(*parts[1:]).resolve()
-                        if not path.is_relative_to(stage):
+                        path = root.joinpath(*parts[1:]).resolve()
+                        if not path.is_relative_to(root):
                             raise ValueError("Archive member escaped the stage")
                         if entry.is_dir():
                             path.mkdir(parents=True, exist_ok=True)
