@@ -152,10 +152,12 @@ class LauncherTests(unittest.TestCase):
                               cwd=self.project, env=dict(self.env, **env),
                               capture_output=True, timeout=90)
 
-    def verify_output(self, result, values=None):
-        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
-        self.assertEqual(json.loads(result.stdout.decode("utf-8-sig").strip()),
-                         [str(self.project), self.values if values is None else values])
+    def verify_output(self, result, values=None, *, returncode=0):
+        self.assertEqual(result.returncode, returncode, result.stderr.decode("utf-8", errors="replace"))
+        cwd, arguments = json.loads(result.stdout.decode("utf-8-sig").strip())
+        # Windows can expand an 8.3 name in the child's working directory.
+        self.assertTrue(self.project.samefile(cwd), f"Expected {self.project}, got {cwd}")
+        self.assertEqual(arguments, self.values if values is None else values)
 
     def call_cmd(self, *args, **env):
         return subprocess.run([str(self.kit / "run.cmd"), *args], cwd=self.project,
@@ -180,8 +182,7 @@ class LauncherTests(unittest.TestCase):
             ps = pool.submit(self.call)
             self.verify_output(ps.result())
             invoked = cmd.result()
-        self.assertEqual(invoked.returncode, 17, invoked.stderr)
-        self.assertEqual(json.loads(invoked.stdout), [str(self.project), args])
+        self.verify_output(invoked, args, returncode=17)
         self.assertEqual(self.log.read_text().splitlines(), ["smoke"])
         (self.target / "rules/test-data.json").write_bytes(b"")
         rules = self.target / "rules/learned.json"
