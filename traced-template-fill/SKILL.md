@@ -19,7 +19,7 @@ metadata:
 
 用户把技能交给你在内网配置时，先查看附件内与本文件同级的内容。配置任务到环境验收为止。
 
-- 同级有 `payload.sha256`、`payload.zip` 或 `payload.tar.gz` 以及平台启动器时，这是完整离线套装。Windows x64 用 ZIP，GNU/Linux 用与 `uname -m` 对应的 x86_64 或 aarch64 包。打开同级 `README.md` 的“收到一个技能附件时”，使用随包 Python、PDF 和 OCR，无需联网安装依赖。
+- 完整离线套装在本文件旁放有运行时压缩包、SHA-256 校验清单、平台启动器和《内网使用手册》。Windows x64 用 ZIP，GNU/Linux 用与 `uname -m` 对应的 x86_64 或 aarch64 包。打开手册的“收到一个技能附件时”，按示例使用随包的 Python、PDF 后端和中英文 OCR 完成配置。
 - 同级有 `scripts/di.py`、`run.cmd` 和 `run.sh` 时，可用完整源码目录和本机 Python 3.10+ 配置 DOCX/XLSX 与文本能力。只收到这张 `SKILL.md` 时，请交付方补给对应平台的完整包，或给已有 Python 的机器提供源码 ZIP。
 - 将归档中的整个 `traced-template-fill/` 放入当前项目的技能发现目录，Claude Code 用 `.claude/skills/`，Codex 用 `.agents/skills/`。已有同名目录时保留原件，先核对是否已是当前包。没有技能发现机制的命令型 Agent 可使用用户指定的本地目录。
 - 从项目工作目录调用安装位置的 `run.cmd doctor`（Windows）或 `sh "/安装位置/run.sh" doctor`（Linux）。报告技能路径、实际 Python 和可用功能。验收完整包时，检查 PDF 文本、渲染与中英文 OCR 均就绪。重新打开项目会话并在技能列表核实 `traced-template-fill`，当前会话无法核实时注明待验证。

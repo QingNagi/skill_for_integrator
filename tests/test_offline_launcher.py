@@ -203,7 +203,7 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse(list((self.project / "local cache").rglob(".offline-payload.sha256")))
 
     def test_cmd_cold_warm_and_repair_beyond_max_path(self):
-        cache = self.base / ("deep-cache-" + "a" * max(1, 151 - len(str(self.base))))
+        cache = self.base / ("deep-cache-🧩-" + "a" * max(1, 151 - len(str(self.base))))
         self.addCleanup(fs.rmtree, cache, ignore_errors=True)
         target = cache / self.digest[:24]
         wheel = target / LONG_WHEEL
@@ -227,6 +227,11 @@ class LauncherTests(unittest.TestCase):
         # A ready cache must still launch without the source archive.
         self.archive.unlink()
         self.assertEqual(self.call_cmd("doctor", **env).returncode, 0)
+        (self.kit / "payload.sha256").write_text("0" * 64 + "\n", encoding="ascii")
+        mismatch = self.call_cmd("doctor", **env)
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn(b"Missing or mismatched payload", mismatch.stderr)
+        self.assertEqual(self.log.read_text().splitlines(), ["smoke", "smoke"])
 
     def test_child_receives_only_launcher_environment(self):
         Path(self.env["DI_TEST_ARGS"]).write_text('["check-parent-env"]')

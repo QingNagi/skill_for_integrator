@@ -17,10 +17,11 @@ set "system=%SystemRoot%\System32"
 rem System32 is redirected in a 32-bit host; Sysnative reaches the real one there.
 set "tar=%system%\tar.exe"
 if not exist "%tar%" if exist "%SystemRoot%\Sysnative\tar.exe" set "tar=%SystemRoot%\Sysnative\tar.exe"
-"%system%\findstr.exe" /l /x /c:"%digest%" "%kit%payload.sha256" >nul || goto damaged
+rem Let cmd open Unicode paths. FINDSTR filename arguments use the system ANSI code page.
+"%system%\findstr.exe" /l /x /c:"%digest%" < "%kit%payload.sha256" >nul || goto damaged
 
 if not exist "%ioInstalled%\%marker%" goto prepare
-"%system%\findstr.exe" /l /x /c:"%digest%" "%ioInstalled%\%marker%" >nul || goto prepare
+"%system%\findstr.exe" /l /x /c:"%digest%" < "%ioInstalled%\%marker%" >nul || goto prepare
 if not exist "%kit%runtime-files.txt" goto damaged
 for /f "usebackq delims=" %%F in ("%kit%runtime-files.txt") do (
     rem FOR treats the question mark in an extended path as a wildcard and skips missing files.
@@ -52,18 +53,25 @@ echo Cannot create an installation staging directory in the cache. 1>&2
 exit /b 1
 :staged
 set "rc=1"
+set "inStage="
 set "step=copy"
 copy /b /y "%kit%payload.zip" "%stage%\payload.zip" >nul || goto cleanup
 set "step=hash"
-"%system%\certutil.exe" -hashfile "%stage%\payload.zip" SHA256 > "%stage%\computed.sha256" || goto cleanup
+rem Keep the native hash and archive tools' filename arguments ASCII in any project or cache.
+pushd "%stage%" || goto cleanup
+set "inStage=1"
+"%system%\certutil.exe" -hashfile payload.zip SHA256 > computed.sha256 || goto cleanup
 set "step=checksum"
-"%system%\findstr.exe" /i /l /x /c:"%digest%" "%stage%\computed.sha256" >nul || goto cleanup
+"%system%\findstr.exe" /i /l /x /c:"%digest%" < computed.sha256 >nul || goto cleanup
 set "step=extract"
-"%tar%" -xf "%stage%\payload.zip" -C "%stage%" "traced-template-fill/runtime/python" || goto cleanup
+"%tar%" -xf payload.zip "traced-template-fill/runtime/python" || goto cleanup
+popd
+set "inStage="
 set "step=install"
 "%stage%\traced-template-fill\runtime\python\python.exe" -B -X utf8 "%kit%cmd_install.py" "%stage%\payload.zip" "%installed%" "%digest%" "%kit%runtime-files.txt"
 set "rc=%errorlevel%"
 :cleanup
+if defined inStage popd
 rem stage is a fresh direct child of the absolute cache path.
 for %%P in ("%stage%\..") do if /i "%%~fP"=="%cache%" rd /s /q "%ioCache%\%stageName%"
 if "%rc%"=="0" goto launch
