@@ -37,7 +37,10 @@ def staging_directory(parent):
     for _ in range(100):
         stage = parent / (".di-" + secrets.token_hex(6))
         try:
-            stage.mkdir(mode=0o777 if os.name == "nt" else 0o700)
+            if os.name == "nt":
+                stage.mkdir()
+            else:
+                stage.mkdir(mode=0o700)
             break
         except FileExistsError:
             continue

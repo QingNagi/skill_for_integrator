@@ -13,10 +13,6 @@ import tempfile
 import zipfile
 
 
-# CPython 3.13+ turns mkdir mode 0o700 on Windows into a protected DACL for SYSTEM, Administrators and the
-# owner only. It drops inherited grants such as an AppContainer's or a shared project folder's. Windows
-# directories therefore always inherit their parent's ACL; POSIX keeps private 0o700 directories.
-_DIR_MODE = 0o777 if os.name == "nt" else 0o700
 _PREFIX = "\\\\?\\"
 _UNC_PREFIX = _PREFIX + "UNC\\"
 
@@ -116,12 +112,17 @@ def write_text(path, data, *args, **kwargs):
     return storage(path).write_text(data, *args, **kwargs)
 
 
-def makedirs(path, mode=_DIR_MODE, exist_ok=False):
+def makedirs(path, mode=0o700, exist_ok=False):
     mkdir(path, mode, parents=True, exist_ok=exist_ok)
 
 
-def mkdir(path, mode=_DIR_MODE, *, parents=False, exist_ok=False):
-    storage(path).mkdir(mode=_DIR_MODE if os.name == "nt" else mode, parents=parents, exist_ok=exist_ok)
+def mkdir(path, mode=0o700, *, parents=False, exist_ok=False):
+    directory = storage(path)
+    if os.name == "nt":
+        # An explicit 0o700 on CPython 3.13+ replaces inherited ACLs, including AppContainer grants.
+        directory.mkdir(parents=parents, exist_ok=exist_ok)
+    else:
+        directory.mkdir(mode=mode, parents=parents, exist_ok=exist_ok)
 
 
 def touch(path, mode=0o600, exist_ok=True):
@@ -200,11 +201,11 @@ def mkdtemp(*, dir=None, prefix="tmp", suffix=""):
     location = storage(tempfile.gettempdir() if dir is None else dir)
     if os.name != "nt":
         return plain(tempfile.mkdtemp(dir=location, prefix=prefix, suffix=suffix))
-    # tempfile.mkdtemp passes 0o700 (see _DIR_MODE); create the unique name here so the ACL is inherited.
+    # tempfile.mkdtemp passes 0o700; omit the mode here so Windows inherits the parent ACL.
     for _ in range(100):
         path = location / (("tmp" if prefix is None else prefix) + secrets.token_hex(8) + (suffix or ""))
         try:
-            os.mkdir(path, _DIR_MODE)
+            os.mkdir(path)
         except FileExistsError:
             continue
         return plain(path)

@@ -5,7 +5,7 @@
 | 命令 | 用途 | 常用参数 |
 |---|---|---|
 | `doctor` | 检查 Python、办公软件、PDF 库。在 Windows 上也显示安装目录和运行时缓存的权限继承状态 | |
-| `doctor --project-cache 目录` | 只读检查 Windows 安装、PDF 缓存和项目缓存的权限继承 | 传入实际缓存，如 `"D:\项目\整合输出\_缓存"` |
+| `doctor --project-cache 目录` | 只读检查 Windows 安装、PDF 缓存和项目缓存的权限继承 | 传入任务输出根目录下的 `_缓存`，示例见下文“Windows 缓存权限” |
 | `doctor --selfcheck 文件` | 单独对 DOCX 或 XLSX 做结构自检 | 不需要 Office |
 | `doctor --prune` | 使用私有离线套装预览旧版运行时。保留当前、最近、已定制、使用中和无法验证的安装 | `--apply` 执行清理 |
 | `find 关键词…` | 模糊查找当前工作区或指定目录；精确查找指定工作区的所有同名文件 | `find 测量表.xlsx --exact --dir 项目目录`，可指定 `--depth` |
@@ -89,14 +89,22 @@ DI batch answer "返回的批量任务.json" B1=2 B2=2 --user-quote "审核人�
   转换默认在本机短路径中执行，成功后写回目标位置。`doctor` 列出暂存目录和各后端预算。`DI_SHORT_DIR` 可指定短且可写的本地暂存根目录。`DI_OFFICE_STAGE=auto` 可在短路径来件包含相对外部链接时保留原目录供转换器读取。受保护的来件请用 Office 打开确认后另存。
   Windows 上预计成品或快照超过接收软件的路径预算时，`new/run/batch` 的 `path_warnings` 和审核报告会列明路径、长度与预算。需要换目录时由用户指定 `--out`。
 - 控制台乱码：设置环境变量 `DI_UTF8=1` 强制 UTF-8 输出。
-- 文本来源（CSV、TSV、TXT、Markdown）按 BOM、无 BOM 的 UTF-16/32、UTF-8、GB18030 的顺序识别编码，审核报告为每个文本来源列出识别结果。都识别不了时按 Latin-1 读取并在警告中列出；证据 CSV、待核清单和批量清单不做这种降级，直接报错。
+- 文本来源（CSV、TSV、TXT、Markdown）按 BOM、无 BOM 的 UTF-16/32、UTF-8、GB18030 的顺序识别编码，审核报告为每个文本来源列出识别结果。都识别不了时按 Latin-1 读取并在警告中列出；证据 CSV、待核清单和批量清单不做这种降级，直接报错。无 BOM 的 UTF-16 依靠字节布局识别。纯中文单行文本有时没有足够的编码线索。发现文字不符时，请另存为带 BOM 的 UTF-16 或 UTF-8，再重新读取。
 - 源码运行的 `run.cmd` 依次尝试 `DI_PYTHON`、PATH 上 WindowsApps 以外的 `python.exe`、`py -3`、WindowsApps 下的 `python.exe`，每个候选都实际运行并要求 Python 3.10 及以上；不会选中当前目录里的 `python.exe`。
 
 关键问题的 `answer` 和批量等价操作，以及 `--defaults`、`--discard-edits`、`--accept-unverified`、`--remember` 均使用 `--user-quote "用户原话"` 记录依据。每个任务写入自己的 `decisions.jsonl`。
 
 原话也可以放在文件里传入：`new`、`run`、`batch` 用 `--task-file 文件`，`answer`、`draft`、`final`、`batch` 用 `--user-quote-file 文件`。值为 `-` 时读标准输入，一条命令最多一个参数这样用；标准输入是终端时立即报错。文件可以是 UTF-8（带或不带 BOM）、UTF-16 或 GBK；读入后换行统一为 LF 并去掉末尾换行，其余字符原样保留，因此 `--task "X"` 与内容为“X 加换行”的文件记录相同。与对应的 `--task`、`--user-quote` 同时给出，或内容为空、超过 1 MiB、含 NUL 字符时报错；`--json` 模式下错误仍以 JSON 返回。命令不会删除传入的文件。
 
-`final --require-signed` 和 `batch final --require-signed` 会核对规范适用、来源核对、样品对应、未读取内容和 OCR 原页复核等决定。项目可在工作区的 `.doc-integrator/preferences.json` 设置 `{"require_signed": true}`。普通定稿对仅由 Agent 转述的决定给出提示。严格定稿要求审核人用自己的 Word 署名在对应批注下回复“确认 N”，也可在自己的终端运行 `confirm`。Agent 请将这一步交给审核人。选项改变填写内容时，需要重新生成并审核草稿。`--accept-unverified` 仍会检查署名要求。
+`final --require-signed` 和 `batch final --require-signed` 会核对规范适用、来源核对、样品对应、未读取内容和 OCR 原页复核等决定。要在工作区默认启用严格定稿，可在 `.doc-integrator/preferences.json` 中设置以下字段，保留已有的其他设置。
+
+```json
+{
+  "require_signed": true
+}
+```
+
+普通定稿对仅由 Agent 转述的决定给出提示。严格定稿要求审核人用自己的 Word 署名在对应批注下回复“确认 N”，也可在自己的终端运行 `confirm`。Agent 请将这一步交给审核人。选项改变填写内容时，需要重新生成并审核草稿。`--accept-unverified` 仍会检查署名要求。
 
 回执区分 `agent_relay`、`word_reply` 和 `confirm_cli`。Word 署名来自文档元数据，终端确认记录执行命令的操作系统账户。两者仅用于说明确认渠道；需要核验自然人身份时，请使用单位的签署流程。普通 `answer --reviewer` 提供的姓名归入转述。
 
@@ -148,8 +156,27 @@ OCR 结果按区域逐个写入 `_缓存/ocr/`。命令被宿主超时中断后�
 
 技能在宿主已有的权限下读取任务文件、写入交付目录，并按需调用本地安装的转换器、Tesseract 或配对的 Python。启动进程用独立参数列表，文档文字通过文件或标准输入传递。子进程只接收各自角色所需的系统及技能设置，OCR 的线程上限和批量任务的并发分配通过固定选项传递。发布工作流从上游获取构建和扫描工具。安装后的技能使用本机或离线介质中经过校验的依赖。
 
-无 BOM 的 UTF-16 依靠文件中的字节布局识别。纯中文单行文本有时没有足够的编码线索。发现文字不符时，请将原件另存为带 BOM 的 UTF-16 或 UTF-8，再重新读取。
+### Windows 缓存权限
 
-从 1.4.3 升级后，如遇到缓存访问被拒绝，可用 `DI doctor --project-cache "D:\项目\整合输出\_缓存"` 检查当前安装、配套 Python、离线运行时缓存、PDF 缓存，以及项目缓存中的 `models`、`media`、`conv` 和 `ocr` 目录。这个选项只读取指定位置的权限状态。输出会分别标记“路径不存在”“无权读取目录权限”和“继承已禁用”。尚未使用的缓存可能还没有创建。
+从 1.4.3 升级后，如遇到访问被拒绝，在技能安装目录打开 PowerShell，把示例路径换成实际的项目缓存目录，再运行只读诊断。
 
-“允许继承”只描述 DACL 的继承设置。应结合实际宿主账户以及父目录的授权判断能否访问。若确认某个专用缓存应该继承，可运行 `icacls "目录" /inheritance:e`。已有子目录也被保护时，优先逐个处理；只有确认整棵树都是可重建的缓存且可移除全部自定义权限后，才使用 `icacls "缓存目录" /reset /T /C`。也可把 `DI_RUNTIME_DIR`（离线运行时）、`DI_CACHE_DIR`（PDF 缓存）或任务的 `--out`（项目输出根）指向宿主可写的新位置。
+```powershell
+$projectCache = 'D:\项目\整合输出\_缓存'
+.\run.cmd doctor --project-cache $projectCache
+```
+
+输出列出技能安装、配套 Python、离线运行时缓存、PDF 缓存和项目缓存，以及项目缓存下的 `models`、`media`、`conv`、`ocr`。“路径不存在”可能表示尚未使用这类缓存。“无权读取目录权限”表示当前账户无法取得权限信息。“继承已禁用”表示该目录的 DACL 受保护。“允许继承”时仍需核对父目录是否给实际运行技能的宿主账户授予了所需权限。
+
+若要迁移，可将离线运行时的 `DI_RUNTIME_DIR`、PDF 缓存的 `DI_CACHE_DIR` 或任务的 `--out` 指向宿主可写的新位置。若要保留现有缓存，经确认父目录权限适用后，对诊断报告中受保护的专用缓存目录启用继承。以下示例仅处理项目缓存的 `models` 子目录。
+
+```powershell
+$cacheDirectory = Join-Path $projectCache 'models'
+icacls.exe $cacheDirectory /inheritance:e
+icacls.exe $cacheDirectory
+```
+
+权限条目中的 `(I)` 表示该条目继承自父目录。对子目录可逐个核对并处理。如果管理员已确认整棵项目缓存均可重建，且允许清除其中全部自定义权限，可改用以下操作。`/T` 将重置应用到子目录和文件，`/C` 表示遇到错误后继续，请核对输出中的失败数，再运行上面的只读诊断。
+
+```powershell
+icacls.exe $projectCache /reset /T /C
+```
