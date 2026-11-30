@@ -62,17 +62,23 @@ if ($env:DI_PYTHON -and (Test-UsablePython $env:DI_PYTHON)) {
     $python = $env:DI_PYTHON
 }
 if (-not $python) {
-    $py = Get-Command py -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($py -and $py.Source -notmatch '\\Microsoft\\WindowsApps\\py\.exe$' -and
-        (Test-UsablePython $py.Source @('-3'))) {
-        $python = $py.Source
-        $pyPrefix = @('-3')
-    }
-}
-if (-not $python) {
+    # Prefer a real python.exe so a launcher prefix is never passed to an executable
+    # that does not understand "-3".
     $cmd = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($cmd -and $cmd.Source -notmatch '\\Microsoft\\WindowsApps\\python(?:3)?\.exe$' -and
         (Test-UsablePython $cmd.Source)) { $python = $cmd.Source }
+}
+if (-not $python) {
+    $py = Get-Command py -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($py -and $py.Source -notmatch '\\Microsoft\\WindowsApps\\py\.exe$') {
+        # Only the Windows launcher understands -3. A command named "py" that resolves to
+        # python.exe must be called without it.
+        $prefix = if ((Split-Path -Leaf $py.Source) -match '^py(\.exe)?$') { @('-3') } else { @() }
+        if (Test-UsablePython $py.Source $prefix) {
+            $python = $py.Source
+            $pyPrefix = $prefix
+        }
+    }
 }
 
 function Get-BootstrapRuntime {
