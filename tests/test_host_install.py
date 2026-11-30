@@ -75,10 +75,11 @@ class HostInstallTests(unittest.TestCase):
         python = Path(sys._base_executable)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            entry = root / "install-claude-code.ps1"
+            entry = root / "deploy/install-claude-code.ps1"
+            entry.parent.mkdir()
             offline = root / "tools/offline"
             offline.mkdir(parents=True)
-            shutil.copyfile(TOOLS.parent / entry.name, entry)
+            shutil.copyfile(TOOLS.parent / "deploy" / entry.name, entry)
             for name in ("oneclick.ps1", "run.ps1"):
                 shutil.copyfile(TOOLS / "offline" / name, offline / name)
             report_python = "import sys\nprint(sys.executable)\n"

@@ -8,9 +8,13 @@
 
 Windows x64、Linux x86_64 和 Linux aarch64 各有独立的运行时套装，均使用同一份技能指令。离线套装包括 Python、PDF 后端和中英文 OCR；旧版 Word/Excel 文档转换与 PDF 导出使用目标机已有的办公软件。
 
-**本机或内网项目可用一份 1.4.6 平台完整包配置技能并离线验收。** 公开仓库交付源码，组织正式部署使用分别核验的技能包和平台运行时。[版本记录](CHANGELOG.md) · [内网使用手册](tools/offline/README.md) · [1.4.1 验收记录](qa/reports/1.4.1.md)
+**Windows x64 可以直接用 GitHub 的分支 ZIP 安装。** 在 1.4.6 交付分支选择 `Code → Download ZIP`，全部解压，打开 `deploy` 文件夹，双击 `install-claude-code.cmd`。更新后的分支 ZIP 自带经校验的运行时，安装无需联网或预先安装 Python。默认给当前 Windows 用户安装，并登记到 Codex 和 Claude Code。安装完成后重新打开项目会话。[一键安装说明](安装说明.md)
 
-若直接交给内网 Agent，请传对应平台的完整 ZIP 或 tar.gz 并说“请在当前项目离线配置这个技能，并报告验收结果”。包内的 `SKILL.md` 和 `README.md` 会引导 Agent 选择当前宿主的发现目录、运行随包入口并验证环境。仅传一张 Markdown 缺少执行程序。已有 Python 3.10+、只需 DOCX/XLSX 和文本时，可单独传源码 ZIP。[单附件操作步骤](tools/offline/README.md#收到一个技能附件时)
+Linux 请使用与架构匹配的完整离线包，或在已装 Python 3.10+ 的机器上运行 `deploy/install-claude-code.sh`。[版本记录](CHANGELOG.md) · [内网使用手册](tools/offline/README.md) · [1.4.1 验收记录](qa/reports/1.4.1.md)
+
+Windows x64 的分支 ZIP 可以原样交给内网 Agent，按包内说明安装到当前项目。[复制给 Agent 的一句话](安装说明.md#打包发给其他电脑)
+
+也可把对应平台的完整 ZIP 或 tar.gz 交给 Agent。包内的 `SKILL.md` 和 `README.md` 说明如何配置到当前宿主并运行自检。已有 Python 3.10+ 且只需 DOCX/XLSX 和文本时，可以单独传源码 ZIP。[平台完整包操作步骤](tools/offline/README.md#收到一个技能附件时)
 
 ## 源码安装与调用
 
@@ -56,7 +60,7 @@ Windows x64、Linux x86_64 和 Linux aarch64 各有独立的运行时套装，�
 
 ## 源码、精简包和离线套装
 
-公开仓库提供源代码。直接安装 `traced-template-fill/` 即可处理已有的 DOCX/XLSX；阅读 PDF 时使用部署方已装的兼容后端。维护者可在本地构建并分别评审以下产物。
+仓库提供源代码，1.4.6 交付分支还附带 Windows x64 运行时。直接安装 `traced-template-fill/` 即可处理已有的 DOCX/XLSX，PDF 读取和扫描件识别使用平台运行时或部署方已装的兼容后端。维护者可在本地构建并分别评审以下产物。
 
 | 产物 | 内容 | 使用位置 |
 |---|---|---|

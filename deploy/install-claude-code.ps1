@@ -21,7 +21,7 @@ param(
     [string] $Tag
 )
 
-$oneclick = Join-Path $PSScriptRoot 'tools\offline\oneclick.ps1'
+$oneclick = Join-Path (Split-Path -Parent $PSScriptRoot) 'tools\offline\oneclick.ps1'
 if (-not (Test-Path -LiteralPath $oneclick)) {
     throw "缺少安装脚本：$oneclick"
 }

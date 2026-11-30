@@ -84,13 +84,13 @@ function Test-OfflineSkill {
     $smoke = Get-OfflineIoPath $smoke
     # CLI import/argument parsing and real bilingual PDF processing exercise the installed runtime.
     $code = 0
-    Invoke-OfflinePython $python @('-B', '-X', 'utf8', $entry, '--help') ([ref]$code) -BundledDefaults | Out-Null
+    Invoke-OfflinePython $python @('-B', '-X', 'utf8', $entry, '--help') ([ref]$code) -BundledDefaults -WorkingDirectory $Root | Out-Null
     if ($code -ne 0) { throw "Skill CLI help failed (exit $code). If Windows reports a DLL pathname is too long, use install.ps1 -ProjectRoot with a shorter existing project path." }
     $checkTemp = Join-Path $Root 'selfcheck-temp'
     $ioTemp = Get-OfflineIoPath $checkTemp
     [void] [IO.Directory]::CreateDirectory($ioTemp)
     try {
-        Invoke-OfflinePython $python @('-B', '-X', 'utf8', $smoke) ([ref]$code) -BundledDefaults -CheckTemp $checkTemp
+        Invoke-OfflinePython $python @('-B', '-X', 'utf8', $smoke) ([ref]$code) -BundledDefaults -CheckTemp $checkTemp -WorkingDirectory $Root
     } finally {
         Complete-InstallStage $ioTemp
     }
@@ -181,7 +181,7 @@ function Install-ValidatedSkill {
                     $maintenance = Get-OfflineIoPath (Join-Path $scratch 'scripts\dilib\runtime_maintenance.py')
                     $code = 0
                     $python = Get-OfflineIoPath (Join-Path $scratch 'runtime\python\python.exe')
-                    Invoke-OfflinePython $python @('-I', '-B', $maintenance, $prepared, $Target, $Digest) ([ref]$code)
+                    Invoke-OfflinePython $python @('-I', '-B', $maintenance, $prepared, $Target, $Digest) ([ref]$code) -WorkingDirectory $scratch
                     if ($code -ne 0) { throw 'Could not register the fresh private runtime for maintenance.' }
                 }
                 [IO.File]::WriteAllText([IO.Path]::Combine($ioStage, $markerName), $Digest + "`r`n")
