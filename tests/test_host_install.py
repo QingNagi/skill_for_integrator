@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import unittest
 import zipfile
@@ -66,6 +67,83 @@ class HostInstallTests(unittest.TestCase):
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b"DI_RUNTIME_DIR or DI_CACHE_DIR", result.stderr)
+
+    @unittest.skipUnless(os.name == "nt", "Windows one-click source installer")
+    def test_windows_entry_points_choose_a_usable_python(self):
+        system = Path(os.environ["SystemRoot"]) / "System32"
+        powershell = system / "WindowsPowerShell/v1.0/powershell.exe"
+        python = Path(sys._base_executable)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entry = root / "install-claude-code.ps1"
+            offline = root / "tools/offline"
+            offline.mkdir(parents=True)
+            shutil.copyfile(TOOLS.parent / entry.name, entry)
+            for name in ("oneclick.ps1", "run.ps1"):
+                shutil.copyfile(TOOLS / "offline" / name, offline / name)
+            report_python = "import sys\nprint(sys.executable)\n"
+            (offline / "install_local.py").write_text(report_python, encoding="utf-8")
+            formal = root / "install.ps1"
+            content = (TOOLS / "offline/deploy-install.ps1").read_text("utf-8")
+            formal.write_bytes(content.replace("@TAG@", "test").encode())
+            helper = root / "deploy.py"
+            helper.write_text(report_python, encoding="utf-8")
+            (root / "SHA256SUMS-test.txt").write_text(
+                hashlib.sha256(helper.read_bytes()).hexdigest() + "  deploy.py\n", encoding="ascii")
+            launcher = root / "run.cmd"
+            shutil.copyfile(TOOLS.parent / NAME / launcher.name, launcher)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            (scripts / "di.py").write_text(report_python, encoding="utf-8")
+
+            runtime = root / "test runtime"
+            runtime.mkdir()
+            for pattern in ("python*.dll", "vcruntime*.dll"):
+                for dll in python.parent.glob(pattern):
+                    shutil.copyfile(dll, runtime / dll.name)
+            version = f"{sys.version_info.major}{sys.version_info.minor}"
+            (runtime / f"python{version}._pth").write_text(
+                f'{sysconfig.get_path("stdlib")}\n', encoding="utf-8")
+            alias = runtime / "py.exe"
+            shutil.copyfile(python, alias)
+
+            env = os.environ.copy()
+            env.pop("DI_PYTHON", None)
+            # Conda's interpreter loads additional DLLs from Library/bin.
+            dll_path = python.parent / "Library/bin"
+            runtime_path = os.pathsep.join(map(str, (runtime, dll_path, system)))
+            env["PATH"] = runtime_path
+            ps = [str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
+            source_args = ["-SourceOnly", "-ProjectRoot", str(root)]
+            commands = {
+                entry.name: ps + [str(entry)] + source_args,
+                formal.name: ps + [str(formal)] + source_args,
+                launcher.name: [str(system / "cmd.exe"), "/d", "/c", str(launcher), "doctor"],
+            }
+
+            def assert_selected(expected, command):
+                result = subprocess.run(command, cwd=root, env=env, capture_output=True,
+                                        encoding="utf-8", errors="replace", timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = result.stdout.splitlines()
+                self.assertTrue(lines, "The installer did not report a Python path")
+                self.assertTrue(Path(lines[-1]).samefile(expected), result.stdout)
+
+            for name, command in commands.items():
+                with self.subTest("Python exposed only as py.exe", entry=name):
+                    assert_selected(alias, command)
+            named = runtime / "python.exe"
+            shutil.copyfile(python, named)
+            stale = root / "stale"
+            stale.mkdir()
+            shutil.copyfile(system / "where.exe", stale / "python.exe")
+            env["PATH"] = str(stale) + os.pathsep + runtime_path
+            for name, command in commands.items():
+                with self.subTest("skip a broken python.exe and prefer the next over py.exe", entry=name):
+                    assert_selected(named, command)
+            env["DI_PYTHON"] = str(alias)
+            with self.subTest("explicit interpreter takes precedence"):
+                assert_selected(alias, commands[entry.name])
 
     def test_install_twice_with_legacy_rules_and_shared_claude_entry(self):
         with tempfile.TemporaryDirectory() as tmp:

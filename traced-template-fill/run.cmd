@@ -63,7 +63,13 @@ if "%~2"=="path" if "%in_apps%"=="1" exit /b 0
 if "%~2"=="apps" if "%in_apps%"=="0" exit /b 0
 :candidate_check
 call :usable "%cand%" %cand_args%
+if not errorlevel 1 goto candidate_ready
+if not "%~2"=="py" exit /b 0
+rem A Python interpreter itself can also be named py.exe.
+set "cand_args="
+call :usable "%cand%"
 if errorlevel 1 exit /b 0
+:candidate_ready
 set "runner=%cand%"
 set "runner_args=%cand_args%"
 exit /b 0

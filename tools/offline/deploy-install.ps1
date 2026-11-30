@@ -39,6 +39,14 @@ function Invoke-InstallerPython([string] $Executable, [string[]] $Arguments) {
         $process.Dispose()
     }
 }
+function Test-InstallerPython([string] $Executable, [string[]] $Prefix = @()) {
+    try {
+        & $Executable @Prefix -I -c 'import sys; sys.exit(sys.version_info < (3,10))' 2>$null | Out-Null
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    }
+}
 $helper = Join-Path $PSScriptRoot 'deploy.py'
 Confirm-ReleaseFile 'deploy.py' $helper
 $arguments = @('-I', '-B', '-X', 'utf8', $helper, '--manifest', $manifest)
@@ -57,10 +65,18 @@ else {
     $cache = [IO.Path]::GetFullPath($cache)
     $arguments += @('--runtime-dir', $cache)
 }
-$python = Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($python -and $python.Source -notmatch '\\Microsoft\\WindowsApps\\python.exe$') {
-    if ((Invoke-InstallerPython $python.Source @('-I', '-c', 'import sys; sys.exit(sys.version_info < (3,10))')) -eq 0) {
+foreach ($python in (Get-Command python.exe -All -CommandType Application -ErrorAction SilentlyContinue)) {
+    if ($python.Source -notmatch '\\Microsoft\\WindowsApps\\python\.exe$' -and (Test-InstallerPython $python.Source)) {
         exit (Invoke-InstallerPython $python.Source $arguments)
+    }
+}
+foreach ($py in (Get-Command py.exe -All -CommandType Application -ErrorAction SilentlyContinue)) {
+    if ($py.Source -match '\\Microsoft\\WindowsApps\\py\.exe$') { continue }
+    if (Test-InstallerPython $py.Source @('-3')) {
+        exit (Invoke-InstallerPython $py.Source (@('-3') + $arguments))
+    }
+    if (Test-InstallerPython $py.Source) {
+        exit (Invoke-InstallerPython $py.Source $arguments)
     }
 }
 if ($SourceOnly) { throw 'Source-only installation requires Python 3.10+' }
