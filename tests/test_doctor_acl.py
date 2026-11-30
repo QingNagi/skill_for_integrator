@@ -26,9 +26,11 @@ class DoctorAclTests(unittest.TestCase):
             runtime = Path(workspace) / "offline-runtime"
             pdf = Path(workspace) / "pdf-cache"
             subprocess.run(["icacls", str(media), "/inheritance:d"], check=True, capture_output=True)
-            # Disable only READ_CONTROL for OWNER RIGHTS. The disposable directory stays deletable.
+            # Elevated runners can create a directory owned by Administrators. Cover every
+            # caller and suppress the owner's implicit READ_CONTROL without denying DELETE.
             try:
-                subprocess.run(["icacls", str(denied), "/deny", "*S-1-3-4:(RC)"], check=True, capture_output=True)
+                subprocess.run(["icacls", str(denied), "/deny", "*S-1-1-0:(RC)", "*S-1-3-4:(RC)"],
+                               check=True, capture_output=True)
                 output = io.StringIO()
                 with patch.dict(os.environ, {"DI_RUNTIME_DIR": str(runtime), "DI_CACHE_DIR": str(pdf)}), \
                         patch("dilib.selfcheck.environment_lines", side_effect=AssertionError("active probe")), \

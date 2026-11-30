@@ -93,7 +93,10 @@ def install(payload, target, digest, required):
             # and target to the maintenance receipt, which also checks their parent relationship.
             root = stage.resolve(strict=True)
             with payload.open("rb") as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                checksum = hashlib.sha256()
+                while chunk := stream.read(1024 * 1024):
+                    checksum.update(chunk)
+                if checksum.hexdigest() != digest:
                     raise ValueError("SHA256 mismatch: " + str(payload))
                 stream.seek(0)
                 with zipfile.ZipFile(stream) as archive:

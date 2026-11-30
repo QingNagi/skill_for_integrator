@@ -1,6 +1,7 @@
 """Exercise offline wheel restoration and Windows installation path handling without downloads."""
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 import hashlib
 import os
 from pathlib import Path
@@ -92,6 +93,21 @@ class WheelRecoveryTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(os.stat(directory).st_mode), 0o700)
         with cmd_install.staging_directory(self.cache) as stage:
             self.assertEqual(stat.S_IMODE(stage.stat().st_mode), 0o700)
+
+
+class PayloadDigestTests(unittest.TestCase):
+    def test_install_checks_bytes_beyond_the_first_megabyte(self):
+        with tempfile.TemporaryDirectory() as folder:
+            payload = Path(folder) / "payload.zip"
+            with zipfile.ZipFile(payload, "w") as archive:
+                archive.writestr("traced-template-fill/SKILL.md", b"x" * (1024 * 1024))
+            data = payload.read_bytes()
+            incomplete_digest = hashlib.sha256(data[:1024 * 1024]).hexdigest()
+            target = Path(folder) / "offline" / incomplete_digest[:24]
+            with patch.object(cmd_install, "install_lock", return_value=nullcontext()):
+                with self.assertRaisesRegex(ValueError, "SHA256 mismatch"):
+                    cmd_install.install(payload, target, incomplete_digest, ["SKILL.md"])
+            self.assertFalse(target.exists())
 
 
 @unittest.skipUnless(os.name == "nt", "Windows 8.3 path aliases")
