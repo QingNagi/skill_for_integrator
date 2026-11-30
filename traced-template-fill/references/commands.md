@@ -83,7 +83,7 @@ DI batch answer "返回的批量任务.json" B1=2 B2=2 --user-quote "审核人�
 
 ## 兼容性
 - 读写核心只用 Python 标准库（3.10+），生成的 docx 采用 Word 自身的写法（批注、超链接、书签、表格），
-  已用 Word 2010 验证可打开与导出；WPS、LibreOffice、Word 2013 及以上版本尚未实机验证，只是批注、超链接、书签的结构按 Word 标准写法生成；在这些软件里首次使用请先 `draft --check` 或人工打开一份草稿确认批注链接能跳转。
+  Word 2010 和隔离环境的 LibreOffice 已完成带批注的 DOC 往返与 PDF 导出。首次在收件人的 Word、WPS 或 LibreOffice 版本中使用时，请打开一份草稿，确认其批注链接能定位到配套快照。可用 `draft --check` 检查本机转换器能否打开生成的文档。
 - 旧格式与导出：自动探测 MS Office（COM）→ WPS（KWps/KET COM）→ LibreOffice（soffice）；
   可用环境变量 `DI_OFFICE=word|wps|libreoffice` 指定。
   转换默认在本机短路径中执行，成功后写回目标位置。`doctor` 列出暂存目录和各后端预算。`DI_SHORT_DIR` 可指定短且可写的本地暂存根目录。`DI_OFFICE_STAGE=auto` 可在短路径来件包含相对外部链接时保留原目录供转换器读取。受保护的来件请用 Office 打开确认后另存。

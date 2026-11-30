@@ -1,5 +1,7 @@
 # traced-template-fill 内网使用手册
 
+模板、来源、审核与定稿的完整操作示例，以及各输出文件的位置和用途，见[使用手册与完整示例](guide.md)。
+
 收到本平台的完整包后，Agent 可以直接在本机或内网项目中配置技能，并用包内启动器完成离线验收。组织正式部署按“正式安装”使用分别核验的技能包和同平台运行时包。SkillSpector 门禁覆盖独立技能包。
 
 **把规范、任务书、测试表或扫描 PDF 的内容填进 Word 模板。** Agent 先生成带来源批注的草稿，供你核对，再根据你的确认生成终稿。Windows x64、GNU/Linux x86_64 和 ARM64 自部署套装均包含 Python、PDF 读取组件和简体中文、英文 OCR 模型。第一次运行实际任务时自动部署，以后同一用户复用已就绪的同版本环境。
@@ -17,7 +19,7 @@
 
 完整包只需展开外层归档。保留 `payload.*`、启动器和 `SKILL.md` 的相对位置。目标目录是当前项目宿主的技能目录，Claude Code 选 `.claude/skills`，Codex 选 `.agents/skills`。没有技能发现机制的 Agent 可将整目录放在用户指定位置，用完整路径调用启动器。若目标已有同名技能，相同内容可直接复验；内容不同需保留旧目录并按下方正式安装流程迁移，或另选独立项目验收。
 
-以下示例从当前项目根目录执行，将附件路径与宿主目录改为本次实际值。Windows ZIP 以 Claude Code 为例。
+以下示例从本次业务项目根目录执行。把 `$archive` 或 `archive` 改成实际收到的附件路径，例如 Windows 1.4.4 的交付件也可能叫 `traced-template-fill-1.4.4-win64-agent.zip`。Windows ZIP 以 Claude Code 为例。
 
 ~~~powershell
 $archive = 'D:\交接\traced-template-fill-offline-win64.zip'
@@ -26,6 +28,7 @@ $skillDir = Join-Path $skills 'traced-template-fill'
 if (Test-Path -LiteralPath $skillDir) { throw "目标已有技能，请先核对：$skillDir" }
 Expand-Archive -LiteralPath $archive -DestinationPath $skills -ErrorAction Stop
 & (Join-Path $skillDir 'run.cmd') doctor
+if ($LASTEXITCODE -ne 0) { throw "技能验收失败，退出码 $LASTEXITCODE" }
 ~~~
 
 GNU/Linux 完整包以 Codex 为例。
@@ -40,6 +43,8 @@ if [ -e "$skill_dir" ] || [ -L "$skill_dir" ]; then
 fi
 mkdir -p "$skills" && tar -xzf "$archive" -C "$skills" && sh "$skill_dir/run.sh" doctor
 ~~~
+
+上述操作只在选中的宿主目录配置技能。若明确要求该账号的所有项目都能使用，Windows 在计算 `$skillDir` 前改用 `$skills = Join-Path $env:USERPROFILE '.claude\skills'`，Linux 在计算 `skill_dir` 前改用 `skills="$HOME/.agents/skills"`。换宿主时使用该宿主的技能目录。项目级与用户级同名技能并存时，在目标会话核对其实际选用的目录。
 
 首次调用 `doctor` 就会校验并部署本地载荷，后续调用复用该运行时。核对诊断中的技能版本、Python 路径、PDF 文本和渲染后端、OCR 状态；缺少项目要求的能力时记录原始报错。源码模式可单独交付 DOCX/XLSX 与文本功能。重新打开本项目会话，在宿主技能列表核对 `traced-template-fill`。最后报告安装位置、实际可用功能及宿主是否已发现技能。
 
@@ -63,7 +68,7 @@ Windows 也可在交付目录的 cmd 窗口运行 `install.cmd -ProjectRoot D:\�
 
 两个命令都指定已有项目目录。需要当前账号的所有项目共用时，使用 `-User` 或 `--user` 选择主目录。已有 Python 3.10+ 且只需源码能力时加 `-SourceOnly` 或 `--source-only`。双包安装可在没有系统 Python 的机器上从已校验的运行时提取解释器。
 
-源码安装在 `.agents/skills/traced-template-fill`。`.claude/skills/traced-template-fill` 是 Windows 目录联接或 Linux 相对符号链接。技能目录中的每个文件均与源码 ZIP 比对。运行时存放在用户数据目录或 `DI_RUNTIME_DIR`，项目的 `.traced-template-fill/` 保存运行时入口与备份。安装器最后从宿主入口执行 `doctor`。
+在选中的项目根或用户主目录下，源码安装在 `.agents/skills/traced-template-fill`，`.claude/skills/traced-template-fill` 是指向它的 Windows 目录联接或 Linux 相对符号链接。技能目录中的每个文件均与源码 ZIP 比对。同一范围的 `.traced-template-fill/` 保存运行时入口与备份。安装器依次选用 `DI_RUNTIME_DIR`、`DI_CACHE_DIR/offline`、系统用户数据目录中的 `traced-template-fill/offline`，最后从宿主入口执行 `doctor`。自定义缓存使用技能目录之外可写且允许执行程序的绝对路径。
 
 安装器在选定范围内检查旧名称和旧版本，整目录备份到 `.traced-template-fill/backups/<时间与编号>/`，打印每个原位置与备份位置。自定义规则和排版配置随目录保留。项目安装发现用户目录的另一份技能时打印位置。需要沿用的排版规范可从备份复制到项目的 `.doc-integrator/profiles/`。学得的映射可合并到 `.doc-integrator/learned.json` 的 `answers` 字段。同一版本重复安装会复用现有入口。
 
@@ -94,12 +99,14 @@ Linux 原生 PDF/OCR 库要求 glibc 2.28 或更高。可用 `getconf GNU_LIBC_V
 
 ## 运行项目的技能
 
+在刚才的终端中，沿用安装时的技能目录。新开终端时，把 `$skillDir`（Windows）或 `skill_dir`（Linux）设为实际安装目录的绝对路径，再进入业务项目运行。模板、来源和输出的相对路径都按发起命令的工作目录解析。
+
 ~~~powershell
-& '.\.agents\skills\traced-template-fill\run.cmd' run --draft -t '.\验证记录.docx' -s '.\测试数据.xlsx' --task '先生成草稿'
+& (Join-Path $skillDir 'run.cmd') run --draft -t '.\验证记录.docx' -s '.\测试数据.xlsx' --task '先生成草稿'
 ~~~
 
 ~~~sh
-sh .agents/skills/traced-template-fill/run.sh run --draft -t '/模板/验证记录.docx' -s '/来件/扫描规范.pdf' --task '先生成草稿'
+sh "$skill_dir/run.sh" run --draft -t '/模板/验证记录.docx' -s '/来件/扫描规范.pdf' --task '先生成草稿'
 ~~~
 
 核对草稿和审核报告。含扫描数据时对照 PDF 原页复核数字和单位。审核人保存并关闭草稿后，助手可按批注修改或定稿。

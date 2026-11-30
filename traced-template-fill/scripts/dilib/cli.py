@@ -20,7 +20,7 @@ from .content import outline, parse_ref
 from .source_queries import cmd_figure, cmd_outline, cmd_search, cmd_show
 from .decisions import (VALUE_QUESTIONS, answer_binding, protected_question, record_decision, require_quote,
                         stored_reply_needed, value_names, value_option)
-from .draft_review import check_with_office, pending, run_selfcheck, write_report
+from .draft_review import SNAPSHOT_GUIDANCE, check_with_office, pending, run_selfcheck, write_report
 from .input_paths import cmd_find, expand_pattern, join_paths, split_paths
 from .job import Job
 from .names import fit_name
@@ -292,7 +292,7 @@ def register_evidence(job, path):
 def cmd_new(a):
     with timed("parse"):
         job = Job.create(a.target, _src_list(a), task=a.task or "", out_root=a.out, name=a.name, profile=a.profile,
-                     formats=[f for f in (a.format or "").split(",") if f], test_rules=getattr(a, "test_rules", None))
+                     formats=a.format, test_rules=getattr(a, "test_rules", None))
     out("已建立任务：%s" % job.dir)
     out("源文件：" + "；".join("%s=%s" % (s["alias"], s["path"]) for s in job.data["sources"]))
     for warning in job.data.get("path_warnings", []):
@@ -755,7 +755,7 @@ def generate_draft(job, *, defaults=False, check=False, raw_snapshot=False, disc
     path_warnings = job.artifact_warnings(draft=draft)
     write_report(job, plan, draft, ver, warns, used_defaults=bool(pend), path_warnings=path_warnings)
     out("草稿已生成（v%d）：%s" % (ver, draft))
-    out("  源文件快照（批注链接指向这里，已用黄色高亮被引用处）：%s" % os.path.join(os.path.dirname(draft), "源文件快照"))
+    out("  源文件快照：%s" % os.path.join(os.path.dirname(draft), "源文件快照"))
     out("  审核报告：%s" % job.p("审核报告.md"))
     report = plan["report"]
     unread = sum(item.get("kind") == "unread" for item in report.get("unverified_sources", []))
@@ -777,7 +777,7 @@ def generate_draft(job, *, defaults=False, check=False, raw_snapshot=False, disc
         out("  办公软件打开校验：" + chk)
     with timed("check_structure"):
         checked = run_selfcheck(draft)
-    nxt("请用户打开草稿审核：每处填写都有批注，点批注里的“▶打开原文”可跳到源文件对应位置",
+    nxt("请用户审核草稿。" + SNAPSHOT_GUIDANCE,
         "用户可直接改草稿内容，或在草稿里加批注提修改意见；改完保存关闭后告诉助手",
         "有修改意见：%s review \"%s\"  → 按意见处理后再 draft 生成新版本" % (PY, job.dir),
         "用户确认无误：%s final \"%s\"" % (PY, job.dir))
@@ -856,7 +856,7 @@ def cmd_final(a):
     if not ds:
         raise DIError("还没有草稿，先运行 draft")
     draft = a.draft or ds[-1]
-    res = finalize(job, draft, [f for f in (a.format or "").split(",") if f] or None,
+    res = finalize(job, draft, a.format,
                    reviewer_comments=a.reviewer_comments, strip_template_comments=a.strip_template_comments,
                    accept_unverified=getattr(a, "accept_unverified", False), user_quote=getattr(a, "user_quote", None),
                    template_comments=a.template_comments, require_signed=getattr(a, "require_signed", False))
@@ -1034,9 +1034,11 @@ def cmd_batch(a):
                 if row:
                     delivered.append(row)
             elif a.action == "final":
-                cmd_final(argparse.Namespace(job=job.dir, draft=None, format=a.format, reviewer_comments=a.reviewer_comments,
-                                             strip_template_comments=False, template_comments=a.template_comments,
-                                             require_signed=a.require_signed))
+                row = cmd_final(argparse.Namespace(job=job.dir, draft=None, format=a.format, reviewer_comments=a.reviewer_comments,
+                                                   strip_template_comments=False, template_comments=a.template_comments,
+                                                   require_signed=a.require_signed))
+                if row["status"] == "partial":
+                    failed = True
         except DIError as e:
             out("  [失败] %s" % e)
             failed = True
@@ -1073,7 +1075,7 @@ def main(argv=None):
         s.add_argument("--name", help="任务目录名")
         s.add_argument("--profile", help="排版规范名或 json 路径（默认=文档摘抄提示词）")
         s.add_argument("--test-rules", help="产品测试规则 JSON 路径；建立任务时保存一份规则")
-        s.add_argument("--format", help="终稿额外格式，如 doc,pdf,md")
+        s.add_argument("--format", help="终稿额外格式：doc、pdf、rtf、md；多项用英文逗号分隔")
         s.add_argument("--plan", action="store_true", help="建立后立即规划")
         if name == "run":
             s.add_argument("--draft", action="store_true", help="直接生成审核草稿；有待确认问题时列出选项并暂停")
@@ -1188,7 +1190,7 @@ def main(argv=None):
     s.add_argument("job")
     s.add_argument("--require-signed", action="store_true", help="受保护决定必须有 Word 署名回复或终端交互确认")
     s.add_argument("--draft", help="指定草稿文件（默认最新版本）")
-    s.add_argument("--format", help="额外输出格式：doc,pdf,md")
+    s.add_argument("--format", help="终稿额外格式：doc、pdf、rtf、md；多项用英文逗号分隔")
     s.add_argument("--reviewer-comments", choices=["ask", "drop", "keep"], default="ask")
     s.add_argument("--strip-template-comments", action="store_true", help="同时删除模板原有批注")
     s.add_argument("--template-comments", choices=["keep", "drop"], default="ask", help="模板原有批注的去留")
@@ -1260,6 +1262,8 @@ def main(argv=None):
             out(json.dumps(result, ensure_ascii=False))
             return {"needs_answers": 3 if a.strict_exit else 0, "blocked": 4 if a.strict_exit else 0, "partial": 2}.get(result["status"], 0)
         rc = a.fn(a)      # doctor --selfcheck 等命令用返回值表示结果
+        if isinstance(rc, dict) and rc.get("status") == "partial":
+            return 2
         return rc if isinstance(rc, int) else 0
     except DIError as e:
         if machine:

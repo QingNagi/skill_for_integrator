@@ -14,7 +14,8 @@ from . import fs
 GENESIS = "0" * 64
 SOURCES = {"agent_relay": "Agent 转述", "confirm_cli": "终端交互", "word_reply": "Word 署名回复"}
 BROKEN = "决定记录缺失或损坏，请从任务备份恢复原始 decisions.jsonl 及对应的 decisions.head.json 后重新定稿。"
-HEAD_LABEL = "- 决定日志 SHA-256："
+HEAD_LABEL = "- 决定日志链头 SHA-256："
+_OLD_HEAD_LABEL = "- 决定日志 SHA-256："
 
 
 def excluded_sources(answers):
@@ -472,7 +473,7 @@ def record_decision(job, action, quote, *, source="agent_relay", **details):
         if fs.exists(report):
             lines = fs.read_text(report, "utf-8").split("\n")
             for i, line in enumerate(lines):
-                if line.startswith(HEAD_LABEL):
+                if line.startswith((HEAD_LABEL, _OLD_HEAD_LABEL)):
                     lines[i] = HEAD_LABEL + event["hash"]
                     break
             else:

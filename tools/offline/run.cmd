@@ -2,6 +2,7 @@
 setlocal EnableExtensions DisableDelayedExpansion
 set "kit=%~dp0"
 set "digest=@PAYLOAD_SHA256@"
+if not defined LOCALAPPDATA if not defined DI_CACHE_DIR if not defined DI_RUNTIME_DIR goto known_folder
 set "cache=%LOCALAPPDATA%\traced-template-fill\offline"
 if defined DI_CACHE_DIR set "cache=%DI_CACHE_DIR%\offline"
 if defined DI_RUNTIME_DIR set "cache=%DI_RUNTIME_DIR%"
@@ -84,6 +85,18 @@ exit /b 1
 
 :no_cache
 echo Cannot create the runtime cache directory "%cache%". Set DI_CACHE_DIR to a writable local folder. 1>&2
+exit /b 1
+
+:known_folder
+rem The full kit's PowerShell launcher can ask Windows for a redirected user data directory.
+set "ps=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if not exist "%ps%" goto missing_cache
+if not exist "%kit%run.ps1" goto missing_cache
+"%ps%" -NoProfile -NonInteractive -File "%kit%run.ps1" %*
+exit /b %errorlevel%
+
+:missing_cache
+echo Local application data is unavailable. Set DI_CACHE_DIR or DI_RUNTIME_DIR to a writable local folder. 1>&2
 exit /b 1
 
 :damaged

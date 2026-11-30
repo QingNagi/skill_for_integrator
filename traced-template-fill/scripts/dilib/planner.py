@@ -34,7 +34,7 @@ def task_rules(task):
     if re.search(r"(仅|只|本次).{0,12}(中间电压|中间值|Vnorm|标称电压|典型电压)|_?Vnorm\s*为中间值.{0,20}仅", t, re.I) or \
             (re.search(r"中间电压", t) and re.search(r"仅|只需", t)):
         r["cond_keep"] = ["Vnorm"]
-        why.append("条件=仅Vnorm（任务描述“仅需提取中间电压”）")
+        why.append("条件=仅Vnorm")
     elif re.search(r"(仅|只).{0,8}(最小电压|Vmin)", t, re.I):
         r["cond_keep"] = ["Vmin"]
         why.append("条件=仅Vmin")

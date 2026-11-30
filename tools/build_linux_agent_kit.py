@@ -16,7 +16,7 @@ from urllib import request
 from urllib.parse import quote, urlsplit
 
 sys.dont_write_bytecode = True
-from build_offline_bundle import TOP, source_files, skill_bytes, source_manifest, runtime_support, wheel_specs
+from build_offline_bundle import TOP, USER_GUIDE_FILES, source_files, skill_bytes, source_manifest, runtime_support, wheel_specs
 from fetch_vendor import VENDOR, MIRRORS, MirrorRedirect, checked_url
 from prepare_win64_runtime import MODEL_REV, MODEL_URL, MODELS
 from runtime_bom import ocr_binary, runtime_bom
@@ -206,6 +206,9 @@ def build_kit(arch, out, sources, vendor, runtime_only=False):
                     put_file(archive, top + rel, ROOT / rel)
             readme = "runtime.md" if runtime_only else "README.md"
             put_file(archive, top + "README.md", REPO / "tools/offline" / readme)
+            if not runtime_only:
+                for rel in USER_GUIDE_FILES:
+                    put_file(archive, top + rel, REPO / "tools/offline" / rel)
             put_bytes(archive, top + "run.sh", launcher.encode("utf-8"), 0o755)
             put_bytes(archive, top + "payload.sha256", (payload_sha + "\n").encode("ascii"))
             put_file(archive, top + "payload.tar.gz", payload)

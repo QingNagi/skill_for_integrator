@@ -10,6 +10,7 @@ from xml.etree import ElementTree as ET
 
 from .common import TOOL_AUTHOR, TOOL_INITIALS, ensure_dir, norm_text, read_json, short, write_json
 from .decisions import protected_question
+from .filetypes import EXCEL_INPUT
 from .ooxml import (CT_COMMENTS, IMAGE_CT, NS, PPR_ORDER, RPR_ORDER, RT_COMMENTS, RT_HYPERLINK, RT_IMAGE, TBLPR_ORDER,
                     TCPR_ORDER, TRPR_ORDER, W_P, W_PPR, W_R, W_RPR, W_T, W_TBL, W_TC, W_TR, W_VAL, XML_NS, Package,
                     get_ppr, make_par, make_ppr, make_rpr, make_run, parse_xml_fragment, qn, remove_child, set_child, w)
@@ -72,10 +73,8 @@ class Snapshots:
         if md["type"] in ("docx",):
             self.refs.setdefault(alias, set()).add(ref)
             anchor = bm_name(ref)
-        elif md["type"] == "xlsx":
+        elif md["type"] == "xlsx" and os.path.splitext(fn)[1].lower() in EXCEL_INPUT:
             anchor = ref if "!" in ref else None
-        elif md["type"] == "pdf":
-            anchor = None
         tip = "原文件：%s  位置：%s" % (os.path.basename(md["path"]), ref)     # 只写文件名，不带本机路径
         return rel, anchor, tip
 

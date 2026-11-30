@@ -20,6 +20,16 @@ import fetch_vendor as fv  # noqa: E402
 ROOT = fv.ROOT
 TOP = os.path.basename(ROOT)
 
+# Public, synthetic training materials included beside each complete kit's README.
+USER_GUIDE_FILES = (
+    "guide.md",
+    "examples/demo4100/验证记录模板.docx",
+    "examples/demo4100/DEMO4100 详细规范.docx",
+    "examples/demo4100/DEMO4100 L261130 测量表.csv",
+    "examples/demo4100/任务.txt",
+    "examples/demo4100/本批采集说明.txt",
+)
+
 
 def wheel_specs(plat):
     """Yield (vendor-relative path, package, pinned spec) for this delivery."""

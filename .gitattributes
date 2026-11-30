@@ -12,3 +12,6 @@
 *.xlsx        binary
 *.pdf         binary
 *.traineddata binary
+tools/offline/guide.md text eol=lf
+tools/offline/examples/demo4100/*.csv text eol=lf
+tools/offline/examples/demo4100/*.txt text eol=lf

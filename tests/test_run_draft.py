@@ -109,6 +109,69 @@ class RunDraftTests(unittest.TestCase):
                 self.assertEqual(cli.main(["final", str(self.root / "普通"), "--json", *strict]), expected)
             self.assertEqual(json.loads(output.getvalue())["next_action"], "resolve_blockers")
 
+    def test_final_exports_saved_formats_with_spaces_and_mixed_case(self):
+        self.source_section("项目背景")
+        self.run_job("定稿格式", "--draft", "--format", " DOCX, .MD,md ")
+        job = self.root / "定稿格式"
+        manifest = job / "job.json"
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        self.assertEqual(data["formats"], ["docx", "md"])
+        # Older tasks stored the split CLI values exactly as supplied.
+        data["formats"] = [" DOCX", " .MD", "md "]
+        manifest.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        result = json.loads(self.invoke("final", job, "--template-comments", "drop", "--json"))
+        paths = [Path(value) for value in result["files"]]
+        self.assertEqual(result["status"], "final_ready")
+        self.assertEqual([path.suffix for path in paths], [".docx", ".md"])
+        self.assertIn("标识板", paths[1].read_text(encoding="utf-8"))
+
+    def test_unavailable_final_format_is_partial_in_json_and_text_modes(self):
+        self.source_section("项目背景")
+        self.run_job("混合格式", "--draft")
+        job = self.root / "混合格式"
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            code = cli.main(["final", str(job), "--template-comments", "drop", "--format", "md,xlsx", "--json"])
+        result = json.loads(output.getvalue())
+        self.assertEqual((code, result["status"], result["next_action"]), (2, "partial", "review_export_errors"))
+        self.assertEqual([Path(f).suffix for f in result["files"]], [".docx", ".md"])
+        self.assertIn("xlsx", result["errors"][0])
+        self.assertIn(result["errors"][0], Path(result["report"]).read_text(encoding="utf-8"))
+        manifest = self.root / "批量任务.json"
+        manifest.write_text(json.dumps({"jobs": [str(job)]}), encoding="utf-8")
+        for args in (["final", str(job)], ["batch", "final", str(manifest)]):
+            with self.subTest(args=args), contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(cli.main([*args, "--template-comments", "drop", "--format", "xlsx"]), 2)
+                self.assertIn("xlsx", output.getvalue())
+
+    def test_markdown_write_error_keeps_docx_and_reports_partial(self):
+        self.source_section("项目背景")
+        self.run_job("导出冲突", "--draft")
+        job = self.root / "导出冲突"
+        result = json.loads(self.invoke("final", job, "--template-comments", "drop", "--json"))
+        docx, = map(Path, result["files"])
+        docx.with_suffix(".md").mkdir()
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            code = cli.main(["final", str(job), "--format", "md", "--template-comments", "drop", "--json"])
+        result = json.loads(output.getvalue())
+        self.assertEqual((code, result["status"]), (2, "partial"))
+        self.assertEqual(result["files"], [str(docx)])
+        self.assertTrue(docx.is_file())
+        self.assertIn("md", result["errors"][0])
+        self.assertIn(result["errors"][0], Path(result["report"]).read_text(encoding="utf-8"))
+
+    def test_final_markdown_preserves_subscripts_and_superscripts_in_paragraphs(self):
+        text = ('<w:p><w:r><w:t>面积 m</w:t></w:r>'
+                '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2</w:t></w:r>'
+                '<w:r><w:t>，电压 V</w:t></w:r>'
+                '<w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>max</w:t></w:r></w:p>')
+        body = '<w:p>' + self.heading + '<w:r><w:t>1 项目背景</w:t></w:r></w:p>' + text
+        make_docx(self.source, {"word/document.xml": doc_xml(body)})
+        self.run_job("公式", "--draft")
+        result = json.loads(self.invoke("final", self.root / "公式", "--format", "md",
+                                        "--template-comments", "drop", "--json"))
+        md, = (Path(f) for f in result["files"] if f.endswith(".md"))
+        self.assertIn("面积 m^{2}，电压 V_{max}", md.read_text(encoding="utf-8"))
+
     def test_batch_run_returns_scoped_paths_and_reuses_completed_drafts_on_retry(self):
         import shutil
         self.source_section("项目背景")

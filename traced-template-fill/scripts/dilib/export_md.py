@@ -25,13 +25,15 @@ def docx_to_md(path, out_path):
         if b.get("in"):
             continue
         if b["t"] == "p":
-            txt = render_runs(b["runs"]) if b.get("runs") else b["text"]
+            if b.get("runs"):
+                txt = render_runs((text, flags) for text, flags in b["runs"] if not flags.startswith("@"))
+            else:
+                txt = b["text"]
             imgs = b.get("imgs") or []
             for iid in imgs:
                 info = next((v for v in rd.images.values() if v["id"] == iid), None)
                 if info and info.get("file"):
                     lines.append("![%s](%s)" % (iid, os.path.relpath(info["file"], os.path.dirname(out_path)).replace("\\", "/")))
-            txt = "".join(r[0] for r in (b.get("runs") or [[b["text"], ""]]) if not r[1].startswith("@"))
             if not txt.strip():
                 if not imgs:
                     lines.append("")
