@@ -1,6 +1,8 @@
 """Score the delivered Word artifact in the SkillEvaluator verifier."""
+import filecmp
 import json
 import os
+import re
 from collections import Counter
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -27,6 +29,31 @@ def specification_score(archive, expected):
     return correct / sum(map(len, expected))
 
 
+def delivered_draft(docs, output):
+    if len(docs) == 1:
+        return docs[0]
+    if len(docs) != 2:
+        return None
+
+    for version, delivered in (docs, docs[::-1]):
+        task = version.parent.parent
+        if (version.parent.name != "草稿" or not re.fullmatch(r".+_草稿_v[1-9][0-9]*\.docx", version.name)
+                or task == output or delivered.is_relative_to(task)):
+            continue
+        manifest = task / "job.json"
+        try:
+            if manifest.is_symlink() or manifest.stat().st_size > 1_000_000:
+                continue
+            job = json.loads(manifest.read_text(encoding="utf-8"))
+            if (job.get("delivery") in ("workspace", "beside")
+                    and job.get("delivery_versions", {}).get(delivered.name) == version.name
+                    and filecmp.cmp(version, delivered, shallow=False)):
+                return delivered
+        except (OSError, AttributeError, ValueError):
+            continue
+    return None
+
+
 def score_artifacts(case, output, compare):
     files = [path for path in output.rglob("*") if path.is_file()]
     if case["expected_skill"] is None:
@@ -47,15 +74,16 @@ def score_artifacts(case, output, compare):
     docs = [path for path in files if path.suffix.lower() == ".docx" and not path.is_symlink()
             and path.resolve().is_relative_to(output.resolve())
             and {".原始", "源文件快照", "_缓存"}.isdisjoint(path.relative_to(output).parts)]
-    if len(docs) != 1:
+    draft = delivered_draft(docs, output)
+    if draft is None:
         return reward(metrics, 0.0, "Expected exactly one delivered Word draft.")
     try:
-        with ZipFile(docs[0]) as archive:
+        with ZipFile(draft) as archive:
             if archive.getinfo("word/document.xml").file_size > 2_000_000:
                 return reward(metrics, 0.0, "The draft's document XML exceeds the fixture's size limit.")
             if "spec_answers" in case:
                 specification = specification_score(archive, case["spec_answers"])
-        counts, differences = compare(docs[0], key)
+        counts, differences = compare(draft, key)
     except (OSError, AttributeError, BadZipFile, ET.ParseError, KeyError, ValueError):
         return reward(metrics, 0.0, "The draft's OOXML or table dimensions are invalid.")
 

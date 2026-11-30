@@ -17,6 +17,49 @@ grade = partial(score_artifacts, compare=compare_cells)
 
 
 class Tier3GraderTests(unittest.TestCase):
+    def test_delivery_copy_and_internal_version_count_as_one_draft(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            delivered = output / "模板_草稿.docx"
+            doc = Document()
+            table = doc.add_table(rows=3, cols=7)
+            table.cell(2, 5).text = "93~94"
+            doc.save(delivered)
+            case = {"expected_skill": "traced-template-fill", "cell_answers": [["93~94", ""]]}
+
+            task = output / "整合输出" / "模板_20261130-105541"
+            version = task / "草稿" / "模板_草稿_v1.docx"
+            version.parent.mkdir(parents=True)
+            shutil.copyfile(delivered, version)
+            manifest = task / "job.json"
+            manifest.write_text(json.dumps({
+                "delivery": "workspace", "delivery_versions": {delivered.name: version.name},
+            }), encoding="utf-8")
+
+            result = grade(case, output)
+            self.assertEqual(result["overall"], 1)
+            self.assertTrue(all(value == 1 for value in result["custom_metrics"].values()))
+
+            table.cell(2, 5).text = "97~99"
+            doc.save(version)
+            self.assertEqual(grade(case, output)["overall"], 0)
+
+    def test_two_delivered_drafts_fail_even_with_identical_contents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            draft = output / "模板A_草稿.docx"
+            other_draft = output / "模板B_草稿.docx"
+            doc = Document()
+            table = doc.add_table(rows=3, cols=6)
+            table.cell(2, 5).text = "93~94"
+            doc.save(draft)
+            shutil.copyfile(draft, other_draft)
+            case = {"expected_skill": "traced-template-fill", "cell_answers": [["93~94"]]}
+
+            result = grade(case, output)
+            self.assertEqual(result["overall"], 0)
+            self.assertEqual(result["details"]["word_cells"]["reason"], "Expected exactly one delivered Word draft.")
+
     def test_staged_cases_and_word_grading(self):
         root = storage_path(Path(tempfile.mkdtemp()))
         self.addCleanup(shutil.rmtree, root)
