@@ -14,7 +14,13 @@ if command -v python3 >/dev/null 2>&1 && python3 -I -c 'import sys; sys.exit(sys
 fi
 case " $* " in *" --source-only "*) echo 'Source-only installation requires Python 3.10+' >&2; exit 1 ;; esac
 archive="traced-template-fill-runtime-linux-$(uname -m).tar.gz"
-cache=${DI_RUNTIME_DIR:-"${XDG_DATA_HOME:-"${HOME:?Set HOME or DI_RUNTIME_DIR}/.local/share"}/traced-template-fill/offline"}
+if [ -n "${DI_RUNTIME_DIR:-}" ]; then
+    cache=$DI_RUNTIME_DIR
+elif [ -n "${DI_CACHE_DIR:-}" ]; then
+    cache="$DI_CACHE_DIR/offline"
+else
+    cache="${XDG_DATA_HOME:-"${HOME:?Set HOME, XDG_DATA_HOME, DI_RUNTIME_DIR or DI_CACHE_DIR}/.local/share"}/traced-template-fill/offline"
+fi
 mkdir -p -- "$cache"
 cache=$(CDPATH= cd -- "$cache" && pwd -P)
 scratch=$(mktemp -d -- "$cache/.ttf-bootstrap.XXXXXXXX")

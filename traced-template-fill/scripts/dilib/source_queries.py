@@ -1,16 +1,16 @@
 """Inspect source material and extract figures from an existing task."""
 import json
 import os
-import shutil
 
 from . import office
 from .common import DIError, ensure_dir, out, short
 from .content import Model, load_model, outline, parse_ref, render_block, render_sheet, search
 from .job import Job
+from . import fs
 
 
 def _job_or_file(path):
-    if os.path.isdir(path):
+    if fs.is_dir(path):
         return Job(path), None
     return None, path
 
@@ -113,7 +113,7 @@ def cmd_figure(a):
             outs.append(dst)
         else:
             dst = os.path.join(outdir, "%s_%s_%s.%s" % (alias, ref, iid, info.get("ext")))
-            shutil.copy2(fp, dst)
+            fs.copy2(fp, dst)
             outs.append(dst)
         if info.get("text"):
             out("%s 图中文字（矢量提取）：%s" % (iid, short(info["text"].replace("\n", " / "), 300)))

@@ -1,14 +1,15 @@
 # 命令参考
 
-`DI` 在 Windows 自部署包中表示 `& "<技能目录>/run.ps1"`，Linux 套装使用 `bash "<技能目录>/run.sh"`，展开后的技能可用内置 Python 执行 `scripts/di.py`；`<任务目录>` = run/new 输出的“已建立任务”路径。
+`DI` 在 Windows PowerShell 中可用 `& "<技能目录>/run.cmd"`。在 Windows Git Bash 和 Linux 中可用 `bash "<技能目录>/run.sh"`。任务目录使用 `run/new` 返回的 `job` 路径。
 
 | 命令 | 用途 | 常用参数 |
 |---|---|---|
-| `doctor` | 检查 Python、办公软件、PDF 库 | |
+| `doctor` | 检查 Python、办公软件、PDF 库。在 Windows 上也显示安装目录和运行时缓存的权限继承状态 | |
+| `doctor --project-cache 目录` | 只读检查 Windows 安装、PDF 缓存和项目缓存的权限继承 | 传入任务输出根目录下的 `_缓存`，示例见下文“Windows 缓存权限” |
 | `doctor --selfcheck 文件` | 单独对 DOCX 或 XLSX 做结构自检 | 不需要 Office |
 | `doctor --prune` | 使用私有离线套装预览旧版运行时。保留当前、最近、已定制、使用中和无法验证的安装 | `--apply` 执行清理 |
 | `find 关键词…` | 模糊查找当前工作区或指定目录；精确查找指定工作区的所有同名文件 | `find 测量表.xlsx --exact --dir 项目目录`，可指定 `--depth` |
-| `run -t 目标 -s 来源 --task "要求"` | 建任务并规划。加 `--draft` 一并生成带来源批注的首稿和审核报告，遇到待答题即暂停。加 `--evidence 清单.csv` 在首轮就登记测试程序清单，清单已声明的段序、别名、单位和工况不再提问。已产出的草稿路径、来源快照路径和核查数量见命令输出。 | `-s` 可重复，`--name`、`--out`、`--profile`、`--format` |
+| `run -t 目标 -s 来源 --task "要求"` | 建任务并规划。加 `--draft` 一并生成带来源批注的首稿和审核报告，遇到待答题即暂停。加 `--evidence 清单.csv` 在首轮就登记测试程序清单，清单已声明的段序、别名、单位和工况不再提问。来源可以是 DOCX 或 XLSX 工作表；已产出的草稿路径、来源快照路径和核查数量见命令输出。 | `-s` 可重复，`--name`、`--out`、`--profile`、`--format`、`--delivery beside\|workspace\|job`（默认 beside=模板旁） |
 | `new …` | 只建任务不规划（参数同 run） | `--plan` |
 | `outline <任务目录\|文件>` | 提纲 | `--src S1` `--section H5` `--depth 3` `--lines 80` |
 | `show <任务目录> <引用> [更多引用…]` | 按给定次序回读并去重，例如 `show <任务目录> S1:H5 S1:H6 S2:page1`。PDF 页码从 1 起，按阅读顺序显示段落、表格及 OCR 标记。另支持 `S1:T3.R2`、`S1:P8`、`S1:F2`、`S2:Sheet1!A1:D20`。 | `--rows 0-10`（表格）、`--full`、`--rows-max 40`（工作表） |
@@ -22,11 +23,12 @@
 | `add-op <任务目录> JSON\|@文件` | 高级手工操作 | |
 | `draft <任务目录>` | 生成带批注草稿（v1、v2…），尝试合并上一版人工修改 | `--check` 用办公软件验证；`--defaults` 仅用于已获同意的默认草稿；`--discard-edits` 仅在用户要求舍弃上版人工修改时使用 |
 | `review <任务目录>` | 读取审核人批注与修改 | |
-| `final <任务目录>` | 生成终稿 | `--format doc,pdf,md` `--reviewer-comments drop\|keep` `--template-comments keep\|drop`（模板批注）；`--strip-template-comments` `--draft 指定草稿` `--accept-unverified`（带着未核项定稿，登记到 终稿遗留项.md；须用户明确同意）。终稿前会先做收件人视角检查，不通过则不出正式稿，清单见 终稿拦截清单.md |
+| `final <任务目录>` | 生成终稿（默认只交付 DOCX 到模板旁） | `--format original,doc,pdf,rtf,md,xlsx` 决定交付副本的格式；不写只交付 DOCX。`original`=与模板同扩展名。任务目录始终保留 DOCX 主稿。`--reviewer-comments drop\|keep` `--template-comments keep\|drop`（模板批注）；`--strip-template-comments` `--draft 指定草稿` `--accept-unverified`（带着未核项定稿，登记到 终稿遗留项.md；须用户明确同意）。终稿前会先做收件人视角检查，不通过则不出正式稿，清单见 终稿拦截清单.md |
 | `confirm <任务目录>` | 审核人在自己的交互终端确认受保护问题 | 按屏幕提示逐项输入选项号，回车跳过。登记本次选项、时间、进程所属系统账户和输入指纹。 |
 | `status <任务目录>` | 任务状态 | |
 | `profile` | 查看/生成排版规范 | `--text "要求"` `--save 名称` `--name 名称` |
 | `convert 文件 格式` | 用本地办公软件转换，默认保存到当前目录下的 `整合输出/转换_…/` | `--out 输出文件路径` |
+| `unblock 文件…` | 经用户同意后解除本地来件的网络下载标记，不改文件内容；网络共享和 Office 缓存会拒绝 | |
 | `batch run 清单 --draft --json` | 建立或继续多份任务，返回各份模板、来源及实际草稿路径 | 同批后续回答使用返回的 `batch` 文件。传统入口 `batch init/new/plan/answer/draft/final` 仍可使用。 |
 
 ## 批量清单
@@ -67,33 +69,48 @@ DI batch answer "返回的批量任务.json" B1=2 B2=2 --user-quote "审核人�
 
 `DI profile` 查看当前规范。用 `DI profile --text "正文仿宋三号，首行缩进2字符" --save 公文` 保存用户指定的规则，核对识别结果后在 `run` 的完整命令中加 `--profile 公文`。新规范保存在工作区的 `.doc-integrator/profiles/`。内置资源为 `config/profiles/default-excerpt.json`、`config/rules/aliases.json`、`config/rules/learned.json`。
 
-## 任务目录结构
+## 任务目录与交付位置
 ```
 整合输出/
   _缓存/                      解析缓存（按文件内容哈希，多任务共享）
   <目标名>_<时间>/
-    job.json                  任务信息
+    job.json                  任务信息（含 delivery）
     plan.json questions.json questions.md answers.json manual_ops.json
     审核报告.md                逐项来源/原始值/未填项/警告
     草稿/<目标名>_草稿_v1.docx  带批注草稿（v2、v3… 均保留）
     草稿/源文件快照/            源文件副本（含书签、黄色高亮），批注链接指向这里
-    终稿/<目标名>_终稿.docx(.doc/.pdf/.md)
+    终稿/<目标名>_终稿.docx      DOCX 主稿，始终保留
+    终稿/<目标名>_终稿.*         请求的 doc/pdf/rtf/md/xlsx 副本
+<模板目录>/
+  <目标名>_草稿.docx           默认交付副本（带批注，旁边有 源文件快照/）
+  <目标名>_终稿.docx           默认交付副本（无批注）；请求其他格式时改为对应文件
 ```
+`--delivery beside` 是默认；模板目录不可写时加 `workspace`（发起任务的工作目录）或 `job`（只留任务目录）。默认只交付 DOCX；`--format` 指定交付副本格式（`original`=与模板同扩展名），不写只交付 DOCX；任务目录始终保留 DOCX 主稿。XLSX 是“正文 + 各 Word 表格”的导出工作簿。手工改交付副本不会回写任务目录，下一版草稿会覆盖同名交付文件。
 
 ## 兼容性
 - 读写核心只用 Python 标准库（3.10+），生成的 docx 采用 Word 自身的写法（批注、超链接、书签、表格），
-  已用 Word 2010 验证可打开与导出；WPS、LibreOffice、Word 2013 及以上版本尚未实机验证，只是批注、超链接、书签的结构按 Word 标准写法生成；在这些软件里首次使用请先 `draft --check` 或人工打开一份草稿确认批注链接能跳转。
+  Word 2010 和隔离环境的 LibreOffice 已完成带批注的 DOC 往返与 PDF 导出。首次在收件人的 Word、WPS 或 LibreOffice 版本中使用时，请打开一份草稿，确认其批注链接能定位到配套快照。可用 `draft --check` 检查本机转换器能否打开生成的文档。
 - 旧格式与导出：自动探测 MS Office（COM）→ WPS（KWps/KET COM）→ LibreOffice（soffice）；
   可用环境变量 `DI_OFFICE=word|wps|libreoffice` 指定。
+  转换默认在本机短路径中执行，成功后写回目标位置。`doctor` 列出暂存目录和各后端预算。`DI_SHORT_DIR` 可指定短且可写的本地暂存根目录。`DI_OFFICE_STAGE=auto` 可在短路径来件包含相对外部链接时保留原目录供转换器读取。带网络下载标记的本地来件，在用户同意后用 `DI unblock 文件` 解除；网络共享和 Office 缓存中的文件先复制到本地项目目录。
+  Windows 上预计成品或快照超过接收软件的路径预算时，`new/run/batch` 的 `path_warnings` 和审核报告会列明路径、长度与预算。需要换目录时由用户指定 `--out`。
 - 控制台乱码：设置环境变量 `DI_UTF8=1` 强制 UTF-8 输出。
-- 文本来源（CSV、TSV、TXT、Markdown）按 BOM、无 BOM 的 UTF-16/32、UTF-8、GB18030 的顺序识别编码，审核报告为每个文本来源列出识别结果。都识别不了时按 Latin-1 读取并在警告中列出；证据 CSV、待核清单和批量清单不做这种降级，直接报错。
+- 文本来源（CSV、TSV、TXT、Markdown）按 BOM、无 BOM 的 UTF-16/32、UTF-8、GB18030 的顺序识别编码，审核报告为每个文本来源列出识别结果。都识别不了时按 Latin-1 读取并在警告中列出；证据 CSV、待核清单和批量清单不做这种降级，直接报错。无 BOM 的 UTF-16 依靠字节布局识别。纯中文单行文本有时没有足够的编码线索。发现文字不符时，请另存为带 BOM 的 UTF-16 或 UTF-8，再重新读取。
 - 源码运行的 `run.cmd` 依次尝试 `DI_PYTHON`、PATH 上 WindowsApps 以外的 `python.exe`、`py -3`、WindowsApps 下的 `python.exe`，每个候选都实际运行并要求 Python 3.10 及以上；不会选中当前目录里的 `python.exe`。
 
 关键问题的 `answer` 和批量等价操作，以及 `--defaults`、`--discard-edits`、`--accept-unverified`、`--remember` 均使用 `--user-quote "用户原话"` 记录依据。每个任务写入自己的 `decisions.jsonl`。
 
 原话也可以放在文件里传入：`new`、`run`、`batch` 用 `--task-file 文件`，`answer`、`draft`、`final`、`batch` 用 `--user-quote-file 文件`。值为 `-` 时读标准输入，一条命令最多一个参数这样用；标准输入是终端时立即报错。文件可以是 UTF-8（带或不带 BOM）、UTF-16 或 GBK；读入后换行统一为 LF 并去掉末尾换行，其余字符原样保留，因此 `--task "X"` 与内容为“X 加换行”的文件记录相同。与对应的 `--task`、`--user-quote` 同时给出，或内容为空、超过 1 MiB、含 NUL 字符时报错；`--json` 模式下错误仍以 JSON 返回。命令不会删除传入的文件。
 
-`final --require-signed` 和 `batch final --require-signed` 会核对规范适用、来源核对、样品对应、未读取内容和 OCR 原页复核等决定。项目可在工作区的 `.doc-integrator/preferences.json` 设置 `{"require_signed": true}`。普通定稿对仅由 Agent 转述的决定给出提示。严格定稿要求审核人用自己的 Word 署名在对应批注下回复“确认 N”，也可在自己的终端运行 `confirm`。Agent 请将这一步交给审核人。选项改变填写内容时，需要重新生成并审核草稿。`--accept-unverified` 仍会检查署名要求。
+`final --require-signed` 和 `batch final --require-signed` 会核对规范适用、来源核对、样品对应、未读取内容和 OCR 原页复核等决定。要在工作区默认启用严格定稿，可在 `.doc-integrator/preferences.json` 中设置以下字段，保留已有的其他设置。
+
+```json
+{
+  "require_signed": true
+}
+```
+
+普通定稿对仅由 Agent 转述的决定给出提示。严格定稿要求审核人用自己的 Word 署名在对应批注下回复“确认 N”，也可在自己的终端运行 `confirm`。Agent 请将这一步交给审核人。选项改变填写内容时，需要重新生成并审核草稿。`--accept-unverified` 仍会检查署名要求。
 
 回执区分 `agent_relay`、`word_reply` 和 `confirm_cli`。Word 署名来自文档元数据，终端确认记录执行命令的操作系统账户。两者仅用于说明确认渠道；需要核验自然人身份时，请使用单位的签署流程。普通 `answer --reviewer` 提供的姓名归入转述。
 
@@ -144,3 +161,28 @@ OCR 结果按区域逐个写入 `_缓存/ocr/`。命令被宿主超时中断后�
 ## 本地进程与权限
 
 技能在宿主已有的权限下读取任务文件、写入交付目录，并按需调用本地安装的转换器、Tesseract 或配对的 Python。启动进程用独立参数列表，文档文字通过文件或标准输入传递。子进程只接收各自角色所需的系统及技能设置，OCR 的线程上限和批量任务的并发分配通过固定选项传递。发布工作流从上游获取构建和扫描工具。安装后的技能使用本机或离线介质中经过校验的依赖。
+
+### Windows 缓存权限
+
+从 1.4.3 升级后，如遇到访问被拒绝，在技能安装目录打开 PowerShell，把示例路径换成实际的项目缓存目录，再运行只读诊断。
+
+```powershell
+$projectCache = 'D:\项目\整合输出\_缓存'
+.\run.cmd doctor --project-cache $projectCache
+```
+
+输出列出技能安装、配套 Python、离线运行时缓存、PDF 缓存和项目缓存，以及项目缓存下的 `models`、`media`、`conv`、`ocr`。“路径不存在”可能表示尚未使用这类缓存。“无权读取目录权限”表示当前账户无法取得权限信息。“继承已禁用”表示该目录的 DACL 受保护。“允许继承”时仍需核对父目录是否给实际运行技能的宿主账户授予了所需权限。
+
+若要迁移，可将离线运行时的 `DI_RUNTIME_DIR`、PDF 缓存的 `DI_CACHE_DIR` 或任务的 `--out` 指向宿主可写的新位置。若要保留现有缓存，经确认父目录权限适用后，对诊断报告中受保护的专用缓存目录启用继承。以下示例仅处理项目缓存的 `models` 子目录。
+
+```powershell
+$cacheDirectory = Join-Path $projectCache 'models'
+icacls.exe $cacheDirectory /inheritance:e
+icacls.exe $cacheDirectory
+```
+
+权限条目中的 `(I)` 表示该条目继承自父目录。对子目录可逐个核对并处理。如果管理员已确认整棵项目缓存均可重建，且允许清除其中全部自定义权限，可改用以下操作。`/T` 将重置应用到子目录和文件，`/C` 表示遇到错误后继续，请核对输出中的失败数，再运行上面的只读诊断。
+
+```powershell
+icacls.exe $projectCache /reset /T /C
+```

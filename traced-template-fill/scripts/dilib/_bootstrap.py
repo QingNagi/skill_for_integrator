@@ -8,18 +8,20 @@ import io
 import json
 import os
 import platform
+import secrets
 import stat
 import sys
 import sysconfig
-import tempfile
 import time
 import zipfile
+from contextlib import contextmanager, ExitStack
 from pathlib import Path
 
 from .child_process import tesseract_path
 from .common import extended_path as _long
+from . import fs
 
-_ROOT = Path(__file__).resolve().parents[2]
+_ROOT = fs.resolve(Path(__file__)).parents[2]
 _VENDOR = _ROOT / "vendor"
 _notes = []
 _cache = {}
@@ -39,11 +41,11 @@ def notes():
 def _pin_file(name):
     # A standalone skill carries the trusted pins alongside its configuration.
     path = _ROOT / "config" / name
-    return path if path.is_file() else _ROOT / "vendor" / name
+    return path if fs.is_file(path) else _ROOT / "vendor" / name
 
 
 def wheel_manifest():
-    return json.loads(_pin_file("wheels.lock.json").read_text(encoding="utf-8"))
+    return json.loads(fs.read_text(_pin_file("wheels.lock.json"), encoding="utf-8"))
 
 
 def _digest(stream):
@@ -54,13 +56,13 @@ def _digest(stream):
 
 
 def sha256_of(path):
-    with open(path, "rb") as stream:
+    with fs.open(path, "rb") as stream:
         return _digest(stream).hexdigest()
 
 
 def is_good(path, size, sha):
     try:
-        return os.path.getsize(path) == size and sha256_of(path) == sha
+        return fs.stat(path).st_size == size and sha256_of(path) == sha
     except OSError:
         return False
 
@@ -81,31 +83,43 @@ def _link(info):
 
 
 def _verified_cache(dest, archive):
-    if not dest.is_dir() or _link(dest.lstat()):
+    dest = Path(fs.plain(dest))
+    try:
+        return _matches_records(dest, archive)
+    except (FileNotFoundError, NotADirectoryError):
+        # Missing cached files can be restored. A denied read must reach the permission handler.
         return False
-    names = {entry.filename for entry in archive.infolist() if not entry.is_dir()}
+
+
+def _matches_records(dest, archive):
+    info = fs.lstat(dest)
+    if not stat.S_ISDIR(info.st_mode) or _link(info):
+        return False
+    names = {entry.filename for entry in archive.infolist() if not entry.filename.endswith("/")}
     record = next(n for n in names if n.endswith(".dist-info/RECORD"))
     expected = archive.read(record)
-    if (dest / record).read_bytes() != expected:
-        return False
     # A cached directory is an import root. Reject injected files and reparse points.
+    def raise_read_error(exc):
+        raise exc
+
     actual = set()
-    for folder, dirs, files in os.walk(dest):
+    for folder, dirs, files in fs.walk(dest, onerror=raise_read_error):
         for item in dirs + files:
             path = Path(folder) / item
-            if _link(path.lstat()):
+            info = fs.lstat(path)
+            if _link(info) or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
                 return False
         actual.update((Path(folder) / item).relative_to(dest).as_posix() for item in files)
-    if names != actual:
+    if names != actual or fs.read_bytes(dest / record) != expected:
         return False
     checked = {record}
     for name, h, length in csv.reader(io.StringIO(expected.decode("utf-8"))):
         if name == record:
             continue
         path = dest / name
-        if path.stat().st_size != int(length):
+        if fs.stat(path).st_size != int(length):
             return False
-        with path.open("rb") as src:
+        with fs.open(path, "rb") as src:
             value = base64.urlsafe_b64encode(_digest(src).digest()).decode("ascii").rstrip("=")
         if h != "sha256=" + value:
             return False
@@ -120,33 +134,96 @@ def _publish_wheel(stage, dest):
     delay = 0.05
     while True:
         try:
-            os.rename(stage, dest)
-            return
+            fs.rename(stage, dest)
+            return True
         except OSError as exc:
-            if dest.exists():
-                return  # A concurrent publisher won. The caller verifies its tree.
+            if fs.exists(dest):
+                return False  # A concurrent publisher won. The caller verifies its tree.
             if getattr(exc, "winerror", None) not in (5, 32, 33) or time.monotonic() >= deadline:
                 raise
             time.sleep(delay)
             delay = min(delay * 2, 0.4)
 
 
+class WheelCacheError(Exception):
+    pass
+
+
+@contextmanager
+def _wheel_writer(dest):
+    # An OS-owned lock survives process crashes as an unlocked regular file. Warm readers only
+    # authenticate the existing tree and need no write access or lock.
+    from .runtime_maintenance import _lock
+    lock = Path(fs.plain(dest.parent)) / (dest.name + ".lock")
+    try:
+        fs.lstat(lock)
+    except FileNotFoundError:
+        try:
+            with fs.open(lock, "xb"):
+                pass
+        except FileExistsError:
+            pass
+    deadline = time.monotonic() + 30
+    with ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(_lock(lock, exclusive=True, cache=lock.parent))
+                break
+            except OSError as exc:
+                if not isinstance(exc, BlockingIOError) and getattr(exc, "winerror", None) not in (32, 33):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise WheelCacheError("PDF 组件缓存被占用：%s。请关闭占用程序，或改用其他 DI_CACHE_DIR。" %
+                                         fs.plain(dest)) from exc
+                time.sleep(0.1)
+            except ValueError as exc:
+                raise WheelCacheError("PDF 缓存锁无效：%s。请检查该位置或改用其他 DI_CACHE_DIR。" % lock) from exc
+        yield
+
+
+def _install_wheel(cache, dest, archive):
+    fs.mkdir(cache, parents=True, exist_ok=True)
+    if _verified_cache(dest, archive):
+        return
+    with _wheel_writer(dest):
+        if _verified_cache(dest, archive):
+            return
+        with fs.temporary_directory(dir=cache) as tmp:
+            stage = Path(tmp) / "wheel"
+            archive.extractall(fs.storage(stage))
+            if not _verified_cache(stage, archive):
+                raise ValueError("轮子文件与 RECORD 不一致")
+            try:
+                fs.lstat(dest)
+            except FileNotFoundError:
+                pass
+            else:
+                stale = dest.with_name(dest.name + ".stale-" + secrets.token_hex(8))
+                try:
+                    fs.rename(dest, stale)
+                except OSError as exc:
+                    raise WheelCacheError("无法隔离损坏的 PDF 缓存 %s（%s）。请关闭占用程序、检查访问权限，"
+                                         "或改用其他 DI_CACHE_DIR。" % (fs.plain(dest), fs.error_message(exc))) from exc
+                _note("已隔离旧的 PDF 缓存：%s" % fs.plain(stale))
+            if not _publish_wheel(stage, dest) and not _verified_cache(dest, archive):
+                raise WheelCacheError("PDF 缓存发布时发生冲突：%s。请重试或改用其他 DI_CACHE_DIR。" % fs.plain(dest))
+
+
 def _unpack(path, spec, cache):
     name, size, digest, _ = spec
-    with path.open("rb") as stream:
+    with fs.open(path, "rb") as stream:
         if path.name != name or os.fstat(stream.fileno()).st_size != size or _digest(stream).hexdigest() != digest:
             raise ValueError("轮子校验失败：" + name)
         stream.seek(0)
-        with zipfile.ZipFile(stream) as archive:
-            cache.mkdir(parents=True, exist_ok=True)
+        with fs.zip_open(stream) as archive:
             dest = cache / digest
-            if not dest.exists():
-                with tempfile.TemporaryDirectory(dir=cache) as tmp:
-                    stage = Path(tmp) / "wheel"
-                    archive.extractall(stage)
-                    _publish_wheel(stage, dest)
-            if not _verified_cache(dest, archive):
-                raise ValueError("轮子缓存校验失败：" + str(dest))
+            try:
+                _install_wheel(cache, dest, archive)
+            except PermissionError:
+                raise
+            except OSError as exc:
+                raise WheelCacheError("无法读写本地 PDF 缓存 %s（%s）。请检查目录和磁盘空间，"
+                                     "或改用其他 DI_CACHE_DIR。" % (fs.plain(cache), fs.error_message(exc))) from exc
     return str(dest)
 
 
@@ -158,7 +235,7 @@ def _vendor_packages():
     lock = wheel_manifest()
     root = _vendor_root()
     tag = platform_tag()
-    full = (root / "wheels" / (tag or "unsupported")).is_dir() and sys.version_info[:2] == (3, 14)
+    full = fs.is_dir(root / "wheels" / (tag or "unsupported")) and sys.version_info[:2] == (3, 14)
     packages = [(root / "py", spec) for key, spec in lock["pure"].items()
                 if full or key in ("pypdf", "typing_extensions")]
     if full:
@@ -170,16 +247,21 @@ def delivery_mode():
     """Source installs use host libraries; kits keep their advertised dependency set."""
     if os.environ.get("DI_NO_VENDOR"):
         return "system"
-    if (_ROOT / "runtime/python").is_dir():
+    if fs.is_dir(_ROOT / "runtime/python"):
         return "full"
     marker = _vendor_root() / "pdf-mode.txt"
-    if marker.is_file():
-        mode = marker.read_text(encoding="ascii").strip()
+    if fs.is_file(marker):
+        mode = fs.read_text(marker, encoding="ascii").strip()
         if mode not in ("full", "lite"):
             from .common import DIError
             raise DIError("PDF 组件清单损坏，请恢复离线套装。")
         return mode
     return "source"
+
+
+def pdf_cache_dir():
+    default = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    return _long(os.environ.get("DI_CACHE_DIR") or default / "traced-template-fill") / "pdf-wheels-v2"
 
 
 def activate_vendor():
@@ -193,13 +275,20 @@ def activate_vendor():
     if mode == "full" and not full:
         from .common import DIError
         raise DIError("套装缺少匹配的 PDF 原生组件，请恢复离线套装。")
-    default = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    cache = _long(os.environ.get("DI_CACHE_DIR") or default / "traced-template-fill") / "pdf-wheels-v2"
+    cache = pdf_cache_dir()
     paths = []
     sys.dont_write_bytecode = True
     try:
         for folder, spec in packages:
             paths.append(_unpack(folder / spec[0], spec, cache))
+    except PermissionError as exc:
+        from .common import DIError
+        where = fs.plain(exc.filename) if exc.filename else fs.plain(cache)
+        raise DIError("当前账户无法读写 PDF 组件所需的 %s（%s）。请修复该位置的访问权限，或将 DI_CACHE_DIR 设为"
+                      "当前账户可读写的本地目录后重试；离线套装本身不需要恢复。" % (where, exc.strerror or exc)) from exc
+    except WheelCacheError as exc:
+        from .common import DIError
+        raise DIError(str(exc)) from exc
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
         if mode in ("full", "lite"):
             from .common import DIError
@@ -230,7 +319,7 @@ def _parser_signature():
                 # A lookup reads only an existing JSON model. Actual parsing still
                 # authenticates all wheels and every extracted file in activate_vendor.
                 try:
-                    present = all((folder / spec[0]).stat().st_size == spec[1] for folder, spec in packages)
+                    present = all(fs.stat(folder / spec[0]).st_size == spec[1] for folder, spec in packages)
                 except OSError:
                     present = False
                 if present:
@@ -266,8 +355,8 @@ def _probe_ocr(options):
         return "".join("".join(line["text"].split()) for line in recognize_image(image, options)).upper()
 
     path = _ROOT / "assets/offline-ocr.png"
-    if path.is_file() or (_ROOT / "runtime/python").is_dir():
-        with Image.open(path) as image:
+    if fs.is_file(path) or fs.is_dir(_ROOT / "runtime/python"):
+        with Image.open(fs.storage(path)) as image:
             sample = sample_text(image)
         if "中文离线识别" not in sample or "OFFLINEDOCUMENT2026" not in sample:
             raise ValueError("中英文样张识别失败")
@@ -293,7 +382,7 @@ def ocr_hint(probe=False):
         signature, res["hint"] = "off", "DI_OCR=off 已关闭扫描页识别。"
     else:
         try:
-            manifest = json.loads(_pin_file("ocr.lock.json").read_text(encoding="utf-8"))
+            manifest = json.loads(fs.read_text(_pin_file("ocr.lock.json"), encoding="utf-8"))
             if override:
                 tesseract_path(override)
                 engine = sha256_of(executable)

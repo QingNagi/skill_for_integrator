@@ -2,6 +2,7 @@
 import os
 import subprocess
 from pathlib import Path
+from . import fs
 
 
 _PLATFORM = (
@@ -18,7 +19,7 @@ _PLATFORM = (
 )
 _OCR = ("TESSDATA_PREFIX", "OMP_THREAD_LIMIT", "OMP_NUM_THREADS")
 _WORKER = (
-    "DI_OFFICE", "DI_UTF8", "DI_USER_DATA_DIR", "DI_RUNTIME_DIR", "DI_CACHE_DIR", "DI_VENDOR_DIR",
+    "DI_OFFICE", "DI_OFFICE_STAGE", "DI_SHORT_DIR", "DI_UTF8", "DI_USER_DATA_DIR", "DI_RUNTIME_DIR", "DI_CACHE_DIR", "DI_VENDOR_DIR",
     "DI_NO_VENDOR", "DI_TIMING", "DI_TESSERACT", "DI_OCR", "DI_OCR_MIXED_MIN_AREA",
     "DI_OCR_SPARSE_MIN_AREA", "DI_OCR_BODY_MARGIN", "DI_OCR_NATIVE_CHARS", "DI_OCR_WORKERS",
 )
@@ -60,7 +61,7 @@ def tesseract_path(value):
     path = Path(value)
     name = "tesseract.exe" if os.name == "nt" else "tesseract"
     if (not path.is_absolute() or os.path.normcase(path.name) != name
-            or not path.is_file() or not os.access(path, os.X_OK)):
+            or not fs.is_file(path) or not os.access(path, os.X_OK)):
         raise ValueError("请指定本地 Tesseract 可执行文件的绝对路径（%s）" % name)
     return str(path)
 

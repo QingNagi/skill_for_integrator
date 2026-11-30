@@ -11,6 +11,7 @@ import zipfile
 from xml.etree import ElementTree as ET
 
 from .safe_xml import parse_xml
+from . import fs
 
 NS = {
     "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
@@ -220,7 +221,7 @@ class Package:
 
     def __init__(self, path=None, data=None):
         self.path = path
-        with zipfile.ZipFile(io.BytesIO(data) if data is not None else path) as archive:
+        with fs.zip_open(io.BytesIO(data) if data is not None else path) as archive:
             validate_package_limits(archive)
             self.order = archive.namelist()
             self.parts = {info.filename: archive.read(info) for info in archive.infolist()}
@@ -324,7 +325,7 @@ class Package:
         if "[Content_Types].xml" in order:
             order.remove("[Content_Types].xml")
             order.insert(0, "[Content_Types].xml")
-        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        with fs.zip_open(path, "w", zipfile.ZIP_DEFLATED) as z:
             for n in order:
                 z.writestr(n, self.parts[n])
 

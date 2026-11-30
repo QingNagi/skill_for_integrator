@@ -16,16 +16,17 @@ from .input_paths import split_paths
 from .job import Job
 from .preferences import locked_preferences
 from .workflow import ask_form, plan_result
+from . import fs
 
 
 def read_rows(path):
     try:
         if path.suffix.casefold() == ".csv":
             # Excel on Chinese Windows saves "CSV" as GBK and "Unicode text" as UTF-16.
-            text = decode_text(path.read_bytes(), strict=True, what="批量清单").text
+            text = decode_text(fs.read_bytes(path), strict=True, what="批量清单").text
             rows = list(csv.DictReader(io.StringIO(text, newline="")))
         else:
-            with path.open(encoding="utf-8-sig", newline="") as stream:
+            with fs.open(path, encoding="utf-8-sig", newline="") as stream:
                 rows = json.load(stream)
     except (ValueError, csv.Error) as exc:
         raise DIError("无法读取批量清单：" + str(exc)) from exc
@@ -35,7 +36,7 @@ def read_rows(path):
 
 
 def create_jobs(a, rows, path, state):
-    base = Path(a.manifest).resolve().parent if a.action == "run" else Path.cwd()
+    base = fs.resolve(Path(a.manifest)).parent if a.action == "run" else Path.cwd()
     for i, row in enumerate(rows[len(state["jobs"]):], len(state["jobs"]) + 1):
         target = row.get("目标") or row.get("target")
         sources = row.get("源文件") or row.get("sources")
@@ -48,14 +49,16 @@ def create_jobs(a, rows, path, state):
         job = Job.create(str(base / target), [str(base / s) for s in sources], out_root=str(path.parent),
                          task=row.get("任务") or row.get("task") or a.task or "",
                          profile=row.get("排版") or row.get("profile"), test_rules=str(base / rules) if rules else None,
-                         formats=formats if isinstance(formats, list) else list(filter(None, formats.split(","))),
+                         formats=formats, delivery=row.get("交付") or row.get("delivery") or getattr(a, "delivery", None),
                          handoff_batch=path if state.get("handoff") else None)
         state["jobs"].append(job.dir)
         attached = row.get("证据") or row.get("evidence")
         if attached:
-            state.setdefault("evidence", {})[job.dir] = str((base / attached).resolve())
+            state.setdefault("evidence", {})[job.dir] = str(fs.resolve(base / attached))
         write_json(path, state)
         out("建立：" + job.dir)
+        for warning in job.data.get("path_warnings", []):
+            out("[路径提示] " + warning["message"])
 
 
 def find_questions(pairs, state):
@@ -86,14 +89,14 @@ def delivery_stamp(job):
 
 def file_sha(path):
     digest = hashlib.sha256()
-    with open(path, "rb") as stream:
+    with fs.open(path, "rb") as stream:
         for chunk in iter(lambda: stream.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
 
 
 def output_digests(result):
-    return {k: file_sha(result[k]) for k in ("draft", "report") if os.path.isfile(result[k])}
+    return {k: file_sha(result[k]) for k in ("draft", "report") if fs.is_file(result[k])}
 
 
 def changed_deliveries(jobs, state):
@@ -103,7 +106,7 @@ def changed_deliveries(jobs, state):
         if not saved:
             continue
         result = saved["result"]
-        if (output_digests(result) != saved.get("sha256") or not os.path.isdir(result["snapshots"])
+        if (output_digests(result) != saved.get("sha256") or not fs.is_dir(result["snapshots"])
                 or job.drafts()[-1:] != [result["draft"]]):
             changed[job.dir] = dict(status="blocked", job=job.dir, next_action="review_existing_draft",
                                     reason="已交付草稿、审核报告或版本发生变化，请按单项 review 核对现有文件。",
@@ -188,7 +191,7 @@ def advance(jobs, state, path, draft, blocked, replanned=(), *, _authority=None)
 def attachments(a, jobs):
     selected = {}
     if a.evidence:
-        src = Path(a.evidence).resolve()
+        src = fs.resolve(Path(a.evidence))
         if src.suffix.casefold() == ".json":
             mapping = read_json(src)
             by_id = {"J%d" % i: job.dir for i, job in enumerate(jobs, 1)}
@@ -196,7 +199,7 @@ def attachments(a, jobs):
                 raise DIError("批量证据目录须为 JSON 对象，使用输出中的任务编号 J1、J2 等作为键。")
             if not all(isinstance(v, str) and v for v in mapping.values()):
                 raise DIError("批量证据目录的值须为文件路径。")
-            selected.update({by_id[k]: str((src.parent / v).resolve()) for k, v in mapping.items()})
+            selected.update({by_id[k]: str(fs.resolve(src.parent / v)) for k, v in mapping.items()})
         else:
             selected.update({job.dir: str(src) for job in jobs})
     return selected
@@ -207,7 +210,7 @@ def submit(a, path, state, jobs, blocked, provided):
     files = {**state.get("evidence", {}), **{jd: rec["file"] for jd, rec in state.get("registered_evidence", {}).items()},
              **provided}
     files = {jd: src for jd, src in files.items() if jd not in blocked}
-    if any(not Path(src).is_file() for src in files.values()):
+    if any(not fs.is_file(Path(src)) for src in files.values()):
         raise DIError("清单中的项目证据文件缺失，请检查独立项目的文件路径。")
     hashes = {jd: file_sha(p) for jd, p in files.items()}
     token = evidence.digest([a.items, a.user_quote, hashes])
@@ -288,15 +291,15 @@ def submit(a, path, state, jobs, blocked, provided):
 
 
 def run(a):
-    source = Path(a.manifest).resolve()
+    source = fs.resolve(Path(a.manifest))
     if a.action in ("new", "run"):
         rows = read_rows(source)
-        folder = Path(a.out or "整合输出").resolve()
+        folder = fs.resolve(Path(a.out or "整合输出"))
         token = evidence.digest([str(source), rows, a.task, a.test_rules])[:20] if a.action == "run" else datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         path = folder / ("批量_%s.json" % token)
     else:
         path = source
-        if not path.is_file():
+        if not fs.is_file(path):
             raise DIError("找不到批量任务文件：" + str(path))
     with locked_preferences(path.parent, path.name + ".lock"):
         try:
@@ -313,11 +316,12 @@ def run(a):
             out("批量任务文件：" + str(path))
         jobs = [Job(d) for d in state["jobs"]]
         if a.action == "new":
-            return {"status": "created", "batch": str(path), "jobs": state["jobs"], "next_action": "batch_plan"}
+            return {"status": "created", "batch": str(path), "jobs": state["jobs"], "next_action": "batch_plan",
+                    "path_warnings": {job.dir: job.data["path_warnings"] for job in jobs if job.data.get("path_warnings")}}
         blocked = changed_deliveries(jobs, state)
         if state.get("handoff") and state.get("local_delivery"):
             # An interrupted approval can be superseded explicitly before the first document is written.
-            if a.action == "plan" and not state.get("drafts") and not any(Path(j.p("草稿")).exists() for j in jobs):
+            if a.action == "plan" and not state.get("drafts") and not any(fs.exists(Path(j.p("草稿"))) for j in jobs):
                 for key in ("active_handoff", "local_delivery", "local_delivery_sha256"):
                     state.pop(key, None)
                 write_json(path, state)
@@ -327,7 +331,7 @@ def run(a):
         provided = attachments(a, jobs) if a.action == "answer" and a.evidence else {}
         for jd, attachment in state.get("registered_evidence", {}).items():
             src = Path(attachment["file"])
-            if jd not in provided and jd not in blocked and (not src.is_file() or file_sha(src) != attachment["sha256"]):
+            if jd not in provided and jd not in blocked and (not fs.is_file(src) or file_sha(src) != attachment["sha256"]):
                 blocked[jd] = dict(status="blocked", job=jd, next_action="review_evidence",
                                    reason="已登记的项目证据文件缺失或变化。请核对后使用 --evidence 重新提交。")
         replanned, reasons = submit(a, path, state, jobs, blocked, provided) if a.action == "answer" else (set(), {})

@@ -3,18 +3,54 @@ import datetime
 import json
 import os
 import re
-import tempfile
 import unicodedata
 from pathlib import Path
 
 from .common import DIError, ReviewBlocked, read_json, write_json
 from .evidence import digest
 from .preferences import locked_preferences, project_dir
+from . import fs
 
 GENESIS = "0" * 64
 SOURCES = {"agent_relay": "Agent 转述", "confirm_cli": "终端交互", "word_reply": "Word 署名回复"}
 BROKEN = "决定记录缺失或损坏，请从任务备份恢复原始 decisions.jsonl 及对应的 decisions.head.json 后重新定稿。"
-HEAD_LABEL = "- 决定日志 SHA-256："
+HEAD_LABEL = "- 决定日志链头 SHA-256："
+_OLD_HEAD_LABEL = "- 决定日志 SHA-256："
+
+
+def excluded_sources(answers):
+    """Aliases whose batch check was answered 'leave blank'; True when a specification check was."""
+    aliases = set()
+    for key, rec in answers.items():
+        effect = rec.get("effect") if isinstance(rec, dict) else None
+        if not isinstance(effect, dict) or rec.get("default"):
+            continue
+        if key.startswith("src:spec:") and effect.get("applicable") is False:
+            return True
+        if key.startswith("src:verify:") and effect.get("ok") is False:
+            aliases.add(key.split(":", 2)[2])
+    return aliases
+
+
+def inactive_decision(key, answers):
+    """Only retire questions scoped to an explicitly excluded measurement source."""
+    parts = key.split(":")
+    if parts[0] != "td" or len(parts) < 4:
+        return False
+    # The suffix is alias:sheet or alias:region for shared questions, and
+    # alias:region:sheet for per-region questions with variable-length prefixes.
+    if parts[1] in {"cond", "multi", "no_suffix", "sheet"}:
+        alias = parts[-2]
+    elif parts[1] == "duplicate":
+        if len(parts) != 6:  # A template's duplicate ID has no source scope.
+            return False
+        alias = parts[-4]
+    else:
+        alias = parts[-3]
+    if not re.fullmatch(r"S[0-9]+", alias):
+        return False
+    excluded = excluded_sources(answers)
+    return excluded is True or alias in excluded
 
 
 def protected_question(key):
@@ -370,7 +406,7 @@ def _chain(data):
 
 
 def _append_bytes(path, data):
-    with path.open("ab") as stream:
+    with fs.open(path, "ab") as stream:
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
@@ -386,11 +422,11 @@ def _load(path, optional=False):
     checkpoint = path.with_suffix(".head.json")
     try:
         state = read_json(checkpoint)
-        if state is None and checkpoint.exists():
+        if state is None and fs.exists(checkpoint):
             raise ReviewBlocked(BROKEN)
-        if not path.exists() and not optional and state is None:
+        if not fs.exists(path) and not optional and state is None:
             raise ReviewBlocked(BROKEN)
-        data = path.read_bytes() if path.exists() else b""
+        data = fs.read_bytes(path) if fs.exists(path) else b""
         pending = state.get("pending") if state is not None else None
         prefix = data[:state["offset"]] if pending is not None else data
         events, head = _chain(prefix)
@@ -414,7 +450,7 @@ def _load(path, optional=False):
 
 
 def ledger(path, optional=False):
-    if not path.parent.is_dir():
+    if not fs.is_dir(path.parent):
         raise ReviewBlocked(BROKEN)
     with locked_preferences(path.parent, "decisions.lock"):
         events, head, _ = _load(path, optional)
@@ -434,20 +470,20 @@ def record_decision(job, action, quote, *, source="agent_relay", **details):
         _append_bytes(path, _event_line(event, data))
         write_json(checkpoint, {"hash": event["hash"]})
         report = Path(job.p("审核报告.md"))
-        if report.exists():
-            lines = report.read_text("utf-8").split("\n")
+        if fs.exists(report):
+            lines = fs.read_text(report, "utf-8").split("\n")
             for i, line in enumerate(lines):
-                if line.startswith(HEAD_LABEL):
+                if line.startswith((HEAD_LABEL, _OLD_HEAD_LABEL)):
                     lines[i] = HEAD_LABEL + event["hash"]
                     break
             else:
                 lines.insert(2, HEAD_LABEL + event["hash"])
-            with tempfile.NamedTemporaryFile(mode="w", dir=report.parent, encoding="utf-8", delete=False) as tmp:
+            with fs.named_temporary_file(mode="w", dir=report.parent, encoding="utf-8", delete=False) as tmp:
                 tmp.write("\n".join(lines))
             try:
-                os.replace(tmp.name, report)
+                fs.replace(tmp.name, report)
             finally:
-                Path(tmp.name).unlink(missing_ok=True)
+                fs.unlink(Path(tmp.name), missing_ok=True)
 
 
 def _receipt(events, key, answer):
@@ -482,9 +518,11 @@ def _binding_matches(entry, answer):
 
 def verify_receipts(job, draft, input_fp, require_signed=False):
     local = Path(job.p("decisions.jsonl"))
-    required = [(local, key, key, answer) for key, answer in job.read("answers.json", {}).items()
-                if isinstance(answer, dict) and (protected_question(key) or answer.get("remember"))
-                and not answer.get("default") and (not input_fp or answer.get("fp") == input_fp)]
+    answers_now = job.read("answers.json", {})
+    current = {key: answer for key, answer in answers_now.items() if isinstance(answer, dict)
+               and (not input_fp or answer.get("fp") == input_fp)}
+    required = [(local, key, key, answer) for key, answer in current.items()
+                if (protected_question(key) or answer.get("remember")) and not answer.get("default")]
     facts = job.read("facts.json", {})
     for fact in facts.get("facts", []):
         scope = fact["scope"]
@@ -494,9 +532,10 @@ def verify_receipts(job, draft, input_fp, require_signed=False):
         if not shared.get("origin_job") or not shared.get("answer"):
             raise ReviewBlocked("复用的决定记录缺失，请在本任务重新确认。")
         origin = Path(shared["origin_job"]) / "decisions.jsonl"
-        if not origin.is_file():
+        if not fs.is_file(origin):
             raise ReviewBlocked("复用决定的原任务记录缺失或已移动。请恢复原任务路径，或在本任务重新确认并生成草稿。")
         required.append((origin, shared.get("question", scope["question"]), scope["question"], shared["answer"]))
+        current.setdefault(scope["question"], shared["answer"])
     exception = job.data.get("draft_exceptions", {}).get(draft)
     legacy_defaults = not exception and any(item.get("kind") == "default"
         for item in job.data.get("unverified", {}).get(draft, []))
@@ -514,7 +553,8 @@ def verify_receipts(job, draft, input_fp, require_signed=False):
         if protected_question(key):
             source = event.get("source", "word_reply" if event["action"] == "Word 核对" else "agent_relay")
             audit.append({"key": key, "label": answer["label"], "source": source, "fp": answer["fp"],
-                          "time": event.get("time", "旧记录未登记时间"), "author": event.get("author") or "未登记姓名"})
+                          "time": event.get("time", "旧记录未登记时间"), "author": event.get("author") or "未登记姓名",
+                          **({"inactive": True} if inactive_decision(key, current) else {})})
     if exception and not any(e["action"] == exception["action"] and e.get("draft") == draft and
                              digest(e["user_quote"]) == exception["quote_sha256"] for e in ledgers[local]):
         raise ReviewBlocked("草稿例外操作缺少对应的决定记录，请恢复原始记录或重新生成草稿。")
@@ -528,7 +568,8 @@ def verify_receipts(job, draft, input_fp, require_signed=False):
             audit.append({"key": key, "label": item.get("detail", ""), "source": "未确认",
                           "fp": input_fp or "", "time": "—", "author": "—"})
             confirmed.add(key)
-    unsigned = [row["key"] for row in audit if row["source"] not in ("word_reply", "confirm_cli")]
+    # A decision about an excluded source keeps its receipt check but needs no signature: it fills nothing.
+    unsigned = [row["key"] for row in audit if row["source"] not in ("word_reply", "confirm_cli") and not row.get("inactive")]
     if unsigned and require_signed:
         raise ReviewBlocked("以下决定需要署名确认：" + "、".join(unsigned)
                             + "。请在草稿的 Word 核对批注下回复“确认 N”，或由本人在交互终端运行 confirm。")

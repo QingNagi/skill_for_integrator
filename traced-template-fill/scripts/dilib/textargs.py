@@ -8,6 +8,7 @@ all of that. The CLI never deletes the file it was given: callers clean up their
 import sys
 
 from .common import DIError, decode_text, normalize_quote
+from . import fs
 
 TEXT_ARG_LIMIT = 1 << 20          # 1 MiB of encoded bytes
 STDIN = "-"
@@ -23,7 +24,7 @@ def _read_bytes(value, option, stdin):
                           "或用 here-doc、重定向传入内容。" % option)
         return stdin.buffer.read(TEXT_ARG_LIMIT + 1)
     try:
-        with open(value, "rb") as stream:
+        with fs.open(value, "rb") as stream:
             return stream.read(TEXT_ARG_LIMIT + 1)
     except OSError as exc:
         raise DIError("无法读取 %s 指定的文件“%s”：%s" % (option, value, exc.strerror or exc)) from exc

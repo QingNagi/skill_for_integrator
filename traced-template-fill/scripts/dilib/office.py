@@ -5,21 +5,19 @@
    环境变量 DI_OFFICE=word|wps|libreoffice 可强制指定。"""
 from __future__ import annotations
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from pathlib import Path
 import os
-import shutil
 import subprocess
-import sys
-import tempfile
 
-from .common import DIError, extended_path, file_sha1
+from . import fs, stage
+from .common import DIError, file_sha1
 from .child_process import program_directories, run_child
+from .filetypes import EXCEL_INPUT, WORD_INPUT
+from .names import fit_name
 
 WORD_FMT = {"docx": 16, "doc": 0, "pdf": 17, "rtf": 6, "txt": 7, "html": 10}
 EXCEL_FMT = {"xlsx": 51, "xls": 56, "pdf": 57, "csv": 6}
-WORD_INPUT = {".doc", ".docx", ".wps", ".wpt", ".rtf", ".dot", ".dotx", ".docm", ".odt", ".mht", ".htm", ".html"}
-EXCEL_INPUT = {".xls", ".xlsx", ".xlsm", ".et", ".ett", ".ods", ".xlsb"}
 
 _PS_SCRIPT = Path(__file__).with_name("convert_office.ps1")
 
@@ -42,7 +40,7 @@ def _program_on_path(name):
         return None
     for directory in program_directories():
         executable = Path(directory) / (name + ".exe" if os.name == "nt" else name)
-        if executable.is_file() and os.access(executable, os.X_OK):
+        if fs.is_file(executable) and os.access(fs.storage(executable), os.X_OK):
             return str(executable)
     return None
 
@@ -56,7 +54,7 @@ def _find_soffice():
               "/usr/bin/soffice", "/usr/local/bin/soffice",
               "/Applications/LibreOffice.app/Contents/MacOS/soffice",
               "/opt/libreoffice/program/soffice"):
-        if os.path.isabs(c) and os.path.isfile(c) and os.access(c, os.X_OK):
+        if os.path.isabs(c) and fs.is_file(c) and os.access(fs.storage(c), os.X_OK):
             return c
     return None
 
@@ -133,8 +131,8 @@ def word_workfile_error():
         if not os.path.isabs(configured):
             raise OSError('Word 的 Internet Cache 未配置为绝对路径')
         path = os.path.join(configured, 'Content.Word')
-        os.makedirs(path, exist_ok=True)
-        with tempfile.TemporaryFile(dir=path):
+        fs.makedirs(path, exist_ok=True)
+        with fs.named_temporary_file(dir=path):
             pass
     except OSError as exc:
         return ('Word 无法创建工作文件，当前进程不能使用 %s（%s）。'
@@ -148,11 +146,13 @@ def _run_ps(script, args, timeout=600):
     ps = detect()["powershell"]
     if not ps:
         raise DIError("找不到已安装的 PowerShell")
-    cmd = [ps, "-NoProfile", "-NonInteractive", "-File", str(script)] + list(args)
+    native_script = Path(tmpdir) / "c.ps1"
+    stage.copy_with_streams(script, native_script)
+    cmd = [ps, "-NoProfile", "-NonInteractive", "-File", str(native_script)] + [str(arg) for arg in args]
+    scratch = os.path.join(tmpdir, "t")
+    fs.makedirs(scratch, exist_ok=True)
     try:
-        run = run_child(cmd, timeout=timeout, cwd=tmpdir, scratch=tmpdir)
-        if run.returncode:
-            raise DIError("PowerShell 转换脚本未完成（退出码 %d），请检查脚本执行策略或使用 LibreOffice" % run.returncode)
+        return run_child(cmd, timeout=timeout, cwd=tmpdir, scratch=scratch).returncode
     except subprocess.TimeoutExpired:
         raise DIError("办公软件转换超时（可能有弹窗或文件被占用）")
 
@@ -160,62 +160,64 @@ def _run_ps(script, args, timeout=600):
 def _com_batch(progid, kind, pairs):
     if not pairs:
         return {}
-    # Keep the control files and native scratch together, even if the host TEMP is unusable.
-    parents = dict.fromkeys(os.path.dirname(os.path.abspath(dst)) for _, dst, _ in pairs)
-    for parent in parents:
-        try:
-            work = tempfile.TemporaryDirectory(prefix="di_job_", dir=parent)
-            break
-        except OSError as exc:
-            error = str(exc)
-    else:
-        return {"*": "无法在输出目录创建临时工作目录：" + error}
-    with work as tmpdir:
-        jf = os.path.join(tmpdir, "jobs.txt")
-        rf = os.path.join(tmpdir, "result.txt")
-        with open(jf, "w", encoding="utf-8-sig") as f:
-            for src, dst, fmt in pairs:
-                f.write("%s\t%s\t%d\n" % (os.path.abspath(src), os.path.abspath(dst), fmt))
-        _run_ps(_PS_SCRIPT, [jf, rf, progid, kind])
-        res = {}
-        if os.path.exists(rf):
-            with open(rf, encoding="utf-8-sig") as stream:
-                for line in stream:
-                    fields = line.rstrip("\r\n").split("\t")
-                    if len(fields) >= 2 and fields[0] in ("OK", "ERR", "FATAL"):
-                        key = os.path.normcase(os.path.abspath(fields[1])) if fields[1] else "*"
-                        res[key] = None if fields[0] == "OK" else (fields[2] if len(fields) > 2 else "未知错误")
-        return res
+    work = Path(pairs[0][1]).absolute().parent
+    return _run_job_file(_PS_SCRIPT, work, pairs, (progid, kind))
 
 
-@contextmanager
-def _lo_workspace(parent):
-    work = Path(tempfile.mkdtemp(prefix="di_lo_", dir=str(parent)))
-    try:
-        yield str(work)
-    finally:
-        # LibreOffice creates deep language-extension directories even for a one-page PDF.
-        # Cleanup errors must not cause a successfully published file to be converted again.
-        try:
-            shutil.rmtree(extended_path(work))
-        except OSError as exc:
-            print("LibreOffice 临时目录未能清理：%s（%s）" % (work, exc), file=sys.stderr)
+def _run_job_file(script, work, pairs, args=(), timeout=600):
+    jf, rf = work / "jobs.txt", work / "result.txt"
+    with fs.open(jf, "w", encoding="utf-8-sig") as stream:
+        for src, dst, setting in pairs:
+            stream.write("%s\t%s\t%s\n" % (os.path.abspath(src), os.path.abspath(dst), setting))
+    returncode = _run_ps(script, [jf, rf, *args], timeout=timeout)
+    failure = "PowerShell 转换脚本未完成（退出码 %d）" % returncode if returncode else None
+    if not fs.exists(rf):
+        if failure:
+            raise DIError(failure + "，没有转换回执，请检查脚本执行策略或使用 LibreOffice")
+        return {}
+    results = {}
+    expected = {os.path.normcase(os.path.abspath(dst)): dst for _, dst, _ in pairs}
+    with fs.open(rf, encoding="utf-8-sig", errors="replace") as stream:
+        for line in stream:
+            fields = line.rstrip("\r\n").split("\t", 2)
+            if len(fields) < 2:
+                continue
+            status, path = fields[:2]
+            key = os.path.normcase(os.path.abspath(path)) if path else "*"
+            if status == "OK" and len(fields) == 2 and key in expected:
+                results.setdefault(key, None)
+            elif (status == "ERR" and key in expected) or (status == "FATAL" and key == "*"):
+                results[key] = (fields[2] if len(fields) > 2 else "") or "未知错误"
+    if failure:
+        # An Office process can fail during shutdown after writing completed job receipts.
+        for key, destination in expected.items():
+            if key in results and results[key] is None:
+                try:
+                    stage.require_output(destination)
+                except OSError as exc:
+                    results[key] = str(exc)
+                else:
+                    continue
+            reason = results.get(key) or results.get("*") or "缺少转换回执"
+            results[key] = "%s：%s" % (failure, reason)
+    return results
 
 
 def _lo_convert(soffice, src, dst_fmt, dst):
     """Convert under a fresh profile and publish only the new output from this process."""
     filt = {"docx": "docx:MS Word 2007 XML", "doc": "doc:MS Word 97", "pdf": "pdf", "xlsx": "xlsx:Calc MS Excel 2007 XML",
             "xls": "xls:MS Excel 97", "png": "png", "csv": "csv"}.get(dst_fmt, dst_fmt)
-    source, destination = Path(src).absolute(), Path(dst).absolute()
     try:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with _lo_workspace(destination.parent) as work:
-            stage = Path(work, "output")
-            stage.mkdir()
-            profile_dir = Path(work, "profile")
+        with stage.workspace("libreoffice") as work:
+            generated_name = Path(src).stem + "." + dst_fmt
+            source = stage.prepare_input(src, work, "libreoffice",
+                                         force=fit_name(Path(src).stem, "." + dst_fmt) != generated_name)
+            output = work / "o"
+            fs.mkdir(output)
+            profile_dir = work / "p"
             user = profile_dir / "user"
-            user.mkdir(parents=True)
-            (user / "registrymodifications.xcu").write_text(
+            fs.makedirs(user)
+            fs.write_text(user / "registrymodifications.xcu",
                 '<oor:items xmlns:oor="http://openoffice.org/2001/registry">'
                 '<item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
                 '<prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop>'
@@ -223,14 +225,11 @@ def _lo_convert(soffice, src, dst_fmt, dst):
                 '</item></oor:items>', encoding="utf-8")
             profile = profile_dir.as_uri()
             cmd = [soffice, "-env:UserInstallation=" + profile, "--headless", "--norestore",
-                   "--convert-to", filt, "--outdir", str(stage), str(source)]
-            run = run_child(cmd, timeout=600, cwd=work, scratch=work)
+                   "--convert-to", filt, "--outdir", str(output), str(source)]
+            run = run_child(cmd, timeout=600, cwd=str(work), scratch=str(work))
             if run.returncode:
                 return "LibreOffice 转换失败（退出码 %d）" % run.returncode
-            generated = stage / (source.stem + "." + dst_fmt)
-            if generated.is_symlink() or not generated.is_file() or not generated.stat().st_size:
-                return "LibreOffice 未生成有效的输出文件"
-            os.replace(generated, destination)
+            stage.publish(output / (source.stem + "." + dst_fmt), dst)
     except subprocess.TimeoutExpired:
         return "LibreOffice 转换超时"
     except OSError as exc:
@@ -248,7 +247,7 @@ def _hold_excel_source(src, handles):
     open_file = kernel.CreateFileW
     open_file.argtypes = (wt.LPCWSTR, wt.DWORD, wt.DWORD, wt.LPVOID, wt.DWORD, wt.DWORD, wt.HANDLE)
     open_file.restype = wt.HANDLE
-    handle = open_file(str(Path(src).absolute()), 0x80000000, 1, None, 3, 0, None)
+    handle = open_file(str(fs.storage(src)), 0x80000000, 1, None, 3, 0, None)
     if handle == wt.HANDLE(-1).value:
         raise ct.WinError(ct.get_last_error())
     kernel.CloseHandle.argtypes = (wt.HANDLE,)
@@ -288,7 +287,7 @@ def _com_workbook(src):
     if Path(src).suffix.lower() not in (".xlsx", ".xlsm"):
         return False
     try:
-        with zipfile.ZipFile(src) as archive:
+        with fs.zip_open(src) as archive:
             validate_package_limits(archive)
             types = parse_xml(archive.read("[Content_Types].xml"))
             content_types = {n.get("PartName"): n.get("ContentType", "").lower() for n in types}
@@ -328,110 +327,67 @@ def _com_workbook(src):
         return False
 
 
-def _needs_short_office_path(path):
-    # Word rejects filenames above 255 units. Leave room for control files too.
-    value = os.path.abspath(path)
-    return value.startswith("\\\\?\\") or len(value.encode("utf-16-le", "surrogatepass")) // 2 > 230
+def _stage_com_batch(progid, kind, pairs):
+    result = {}
+    engine = "wps_" + kind if not progid.startswith(("Word.", "Excel.")) else kind
+    formats = WORD_FMT if kind == "word" else EXCEL_FMT
+    with stage.workspace(engine) as work:
+        prepared = []
+        destinations = {}
+        for index, (source, destination, fmt) in enumerate(pairs):
+            try:
+                staged_input = stage.prepare_input(source, work, engine, index)
+            except OSError as exc:
+                result[destination] = str(exc)
+                continue
+            staged_output = work / ("out%d.%s" % (index, fmt))
+            prepared.append((staged_input, staged_output, formats[fmt]))
+            destinations[staged_output] = destination
+        errors = {}
+        statuses = _checked_com_batch(progid, kind, prepared, errors) if prepared else {}
+        # Once published, a successful item must survive later item or workspace cleanup errors.
+        for staged_output, destination in destinations.items():
+            key = os.path.normcase(str(staged_output))
+            if key in statuses and statuses[key] is None:
+                try:
+                    stage.publish(staged_output, destination)
+                except OSError as exc:
+                    result[destination] = "无法写入转换结果：%s" % exc
+                else:
+                    result[destination] = None
+            else:
+                result[destination] = errors.get(staged_output) or statuses.get(key) or statuses.get("*") or "转换失败"
+    return result
 
 
-def _needs_short_office_output(dst):
-    profile = Path(dst).parent / "di_lo_00000000/profile/user/registrymodifications.xcu"
-    return _needs_short_office_path(dst) or _needs_short_office_path(profile)
+def _valid_format(fmt):
+    return isinstance(fmt, str) and 0 < len(fmt) <= 10 and fmt.isascii() and fmt.isalnum()
 
 
-def _short_office_workspace():
-    from .word_converter import local_windows_path
+def _managed_office(kind):
+    if os.name != "nt":
+        return None
+    from .environment import _progid_ver
+    from .word_converter import _file_block_configured
 
-    candidates = []
-    if local := os.environ.get("LOCALAPPDATA"):
-        candidates.append(os.path.join(local, "Temp"))
-    error = "临时目录路径过长或不在本地固定磁盘"
-    try:
-        candidates.append(tempfile.gettempdir())
-    except OSError as exc:
-        error = str(exc)
-    for candidate in dict.fromkeys(candidates):
-        try:
-            root = local_windows_path(candidate)
-            if root and not _needs_short_office_output(root / "di_stage_00000000/out_0.docx"):
-                return tempfile.TemporaryDirectory(prefix="di_stage_", dir=str(root))
-        except OSError as exc:
-            error = str(exc)
-    raise OSError(error)
-
-
-def _stage_office_input(src, staged):
-    """Copy a local file and its NTFS streams so Office retains its origin marker."""
-    import ctypes as ct
-    from ctypes import wintypes as wt
-    from .word_converter import local_windows_path
-
-    source = local_windows_path(src)
-    if source is None:
-        raise OSError("超长输入来自网络或系统附件缓存，请在 Office 中打开并另存到较短的路径")
-    copy = ct.WinDLL("kernel32", use_last_error=True).CopyFileW
-    copy.argtypes = (wt.LPCWSTR, wt.LPCWSTR, wt.BOOL)
-    copy.restype = wt.BOOL
-    if not copy(str(extended_path(source)), str(staged), True):
-        raise ct.WinError(ct.get_last_error())
-
-
-def _publish_office_output(staged, dst):
-    destination = extended_path(dst)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if not staged.is_file() or not staged.stat().st_size:
-        raise OSError("办公软件未生成有效输出")
-    # A sibling temporary file also makes publication atomic across different drive letters.
-    with tempfile.TemporaryDirectory(prefix="di_out_", dir=str(destination.parent)) as work:
-        sibling = Path(work) / "finished"
-        shutil.copyfile(staged, sibling)
-        os.replace(sibling, destination)
+    name = "Excel" if kind == "excel" else "Word"
+    progid = name + ".Application"
+    major = _progid_ver(progid)
+    return progid if major and _file_block_configured(major, name) else None
 
 
 def convert_many(items):
     """items: [(src, dst, fmt_ext)] -> {dst: 错误信息或None}。同类文件在一个办公软件进程内批量完成。"""
-    results, prepared, staged = {}, [], {}
-    workspace = None
-    with ExitStack() as cleanup:
-        for index, (src, dst, fmt) in enumerate(items):
-            if not (isinstance(fmt, str) and fmt.isascii() and fmt.isalnum()):
-                results[dst] = "输出格式必须是文件扩展名"
-                continue
-            stage_input = os.name == "nt" and _needs_short_office_path(src)
-            if not stage_input and (os.name != "nt" or not _needs_short_office_output(dst)):
-                prepared.append((src, dst, fmt))
-                continue
-            try:
-                if workspace is None:
-                    workspace = Path(cleanup.enter_context(_short_office_workspace()))
-                if stage_input:
-                    short_src = workspace / ("in_%d%s" % (index, Path(src).suffix))
-                    _stage_office_input(src, short_src)
-                    src = short_src
-                short_dst = workspace / ("out_%d.%s" % (index, fmt))
-                prepared.append((src, short_dst, fmt))
-                staged[short_dst] = dst
-            except OSError as exc:
-                results[dst] = "无法为办公软件准备短路径：%s" % exc
-        for output, failure in _convert_prepared(prepared).items():
-            dst = staged.get(output, output)
-            if output in staged and failure is None:
-                try:
-                    _publish_office_output(output, dst)
-                except OSError as exc:
-                    failure = "无法写入转换结果：%s" % exc
-            results[dst] = failure
-    return results
-
-
-def _convert_prepared(items):
     results = {}
     groups = {"word": [], "excel": []}
     for src, dst, fmt in items:
+        if not _valid_format(fmt):
+            results[dst] = "输出格式必须是文件扩展名"
+            continue
         try:
-            os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
-        except OSError as exc:
-            results[dst] = "无法创建输出目录：%s" % exc
+            stage.check_input(src)
+        except (OSError, ValueError, RuntimeError) as exc:
+            results[dst] = "无法准备办公软件输入：%s" % exc
             continue
         ext = os.path.splitext(src)[1].lower()
         kind = "excel" if ext in EXCEL_INPUT else "word"
@@ -441,7 +397,14 @@ def _convert_prepared(items):
             continue
         pending = list(lst)
         errors = {}
-        for typ, val in _engines(kind):
+        engines = _engines(kind)
+        if managed := _managed_office(kind):
+            engines = [(typ, val) for typ, val in engines if typ == "com" and val == managed]
+            if not engines:
+                results.update((dst, "已配置 Office File Block，请在桌面 Office 中打开确认后另存")
+                               for _, dst, _ in pending)
+                continue
+        for typ, val in engines:
             if not pending:
                 break
             if typ == "com":
@@ -461,18 +424,17 @@ def _convert_prepared(items):
                     if not pending or workfile_error:
                         continue
                 fmap = WORD_FMT if kind == "word" else EXCEL_FMT
-                pairs = [(s, d, fmap[f]) for s, d, f in pending if f in fmap]
+                pairs = [(s, d, f) for s, d, f in pending if f in fmap]
                 try:
-                    res = _checked_com_batch(val, kind, pairs, errors)
+                    res = _stage_com_batch(val, kind, pairs) if pairs else {}
                 except (DIError, OSError) as exc:
                     res = {"*": str(exc)}
                 still = []
                 for s, d, f in pending:
-                    key = os.path.normcase(os.path.abspath(d))
-                    if key in res and res[key] is None and os.path.exists(d):
+                    if d in res and res[d] is None:
                         results[d] = None
                     else:
-                        errors.setdefault(d, res.get(key) or res.get("*") or "转换失败")
+                        errors.setdefault(d, res.get(d) or res.get("*") or "转换失败")
                         still.append((s, d, f))
                 pending = still
             else:
@@ -492,19 +454,24 @@ def _convert_prepared(items):
 
 def convert(src, fmt, dst=None, cache_dir=None):
     """单文件转换；cache_dir 提供时按内容哈希缓存。"""
-    if not (isinstance(fmt, str) and fmt.isascii() and fmt.isalnum()):
+    if not _valid_format(fmt):
         raise DIError("输出格式必须是文件扩展名")
     if dst is None:
         base = os.path.splitext(os.path.basename(src))[0]
         if cache_dir:
-            dst = os.path.join(cache_dir, "%s_%s.%s" % (base, file_sha1(src, 10), fmt))
+            dst = os.path.join(cache_dir, fit_name(base, "_%s.%s" % (file_sha1(src, 10), fmt)))
         else:
-            dst = os.path.join(tempfile.mkdtemp(prefix="di_cv_"), base + "." + fmt)
-    if cache_dir and extended_path(dst).exists():
-        return dst
+            dst = os.path.join(fs.mkdtemp(prefix="di_cv_"), fit_name(base, "." + fmt))
+    if cache_dir and fs.exists(dst):
+        try:
+            stage.check_input(src)
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise DIError(str(exc)) from exc
+        if not _managed_office("excel" if Path(src).suffix.lower() in EXCEL_INPUT else "word"):
+            return dst
     res = convert_many([(src, dst, fmt)])
     err = res.get(dst)
-    if err or not extended_path(dst).exists():
+    if err or not fs.exists(dst):
         raise DIError("转换失败：%s -> %s：%s" % (os.path.basename(src), fmt, err))
     return dst
 
@@ -513,17 +480,26 @@ def metafile_to_png(pairs, scale=2.0):
     """[(emf/wmf, png)] -> 成功列表。Windows 用 GDI+，其他系统用 LibreOffice。"""
     ok = []
     if os.name == "nt" and detect()["powershell"]:
-        tmpdir = tempfile.mkdtemp(prefix="di_img_")
-        jf, rf = os.path.join(tmpdir, "jobs.txt"), os.path.join(tmpdir, "res.txt")
-        with open(jf, "w", encoding="utf-8-sig") as f:
-            for s, d in pairs:
-                f.write("%s\t%s\t%s\n" % (os.path.abspath(s), os.path.abspath(d), scale))
-        _run_ps(_PS_IMG, [jf, rf], timeout=300)
-        if os.path.exists(rf):
-            for ln in open(rf, encoding="utf-8-sig").read().splitlines():
-                p = ln.split("\t")
-                if p[0] == "OK":
-                    ok.append(p[1])
+        with stage.workspace("powershell") as work:
+            prepared = []
+            destinations = {}
+            for index, (source, destination) in enumerate(pairs):
+                try:
+                    staged_input = stage.prepare_input(source, work, "powershell", index)
+                except OSError:
+                    continue
+                staged_output = work / ("out%d.png" % index)
+                prepared.append((staged_input, staged_output, float(scale)))
+                destinations[staged_output] = destination
+            statuses = _run_job_file(_PS_IMG, work, prepared, timeout=300) if prepared else {}
+            for staged_output, destination in destinations.items():
+                key = os.path.normcase(str(staged_output))
+                if key in statuses and statuses[key] is None:
+                    try:
+                        stage.publish(staged_output, destination)
+                    except OSError:
+                        continue
+                    ok.append(destination)
         return ok
     so = detect()["soffice"]
     if so:

@@ -1,6 +1,6 @@
 # 手工操作（manual_ops.json / add-op）
 
-一般用 `set`、`add-section` 命令即可；它们会写入 `<任务目录>/manual_ops.json`。复杂情况可直接追加 JSON：
+一般用 `set`、`add-section` 命令即可；它们会写入 `<任务目录>/manual_ops.json`。`set` 只用于规则没有覆盖的个别位置；批量判定、表格宽度、数值修约、批注合并和交付复制已有内置处理，不要用 `set` 或脚本逐格补。复杂情况可直接追加 JSON：
 ```
 DI add-op <任务目录> '{"op":"set_text","cell":"T0.R51.C1","text":"2026年1月1日 至 2026年1月20日"}'
 DI add-op "<任务目录>" "@ops.json"    # 文件内可为单个对象或数组

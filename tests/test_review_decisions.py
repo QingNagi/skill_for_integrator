@@ -307,6 +307,14 @@ class ReviewDecisionsTests(unittest.TestCase):
             path.write_text("".join(invalid), encoding="utf-8")
             self.assertIn("决定记录", self.invoke("final", self.job.dir, "--template-comments", "drop", rc=2))
 
+    def test_legacy_report_head_label_updates_in_place(self):
+        self.relay_and_draft()
+        report = Path(self.job.p("审核报告.md"))
+        report.write_text("# 审核报告\n\n- 决定日志 SHA-256：旧链头\n", encoding="utf-8")
+        self.invoke("answer", self.job.dir, "Q1=2", "--user-quote", "再次核实本批")
+        head = json.loads(Path(self.job.p("decisions.head.json")).read_text("utf-8"))["hash"]
+        self.assertEqual(report.read_text("utf-8").splitlines(), ["# 审核报告", "", "- 决定日志链头 SHA-256：" + head])
+
     def test_first_new_receipt_anchors_entire_legacy_prefix(self):
         path = Path(self.job.p("decisions.jsonl"))
         legacy = '{"action":"draft --defaults","user_quote":"legacy"}'

@@ -1,0 +1,104 @@
+{
+  "skill_name": "traced-template-fill",
+  "evals": [
+    {
+      "id": "sample-order",
+      "sample": 1,
+      "prompt": "按模板的样品号填写实测值。测量表的列倒序排列，请按样品号对应。",
+      "expected_output": "一个沿用来件模板的 Word 草稿，实测值按样品号对应，留空条件正确。",
+      "assertions": ["参考电压按模板的样品号对应 2.41、2.53、2.62、2.78、2.89 V。"]
+    },
+    {
+      "id": "nominal-voltage",
+      "sample": 2,
+      "prompt": "填写电特性记录，优先核对同一测试项不同电压的来源。",
+      "expected_output": "Word 草稿采用标称中间电压工况；其他工况的值和未标工况的值留空。",
+      "assertions": ["参考电压取 _Vnorm 行。", "工作电流行保持实测值空白。"]
+    },
+    {
+      "id": "resistance-ranges",
+      "sample": 3,
+      "prompt": "填写电特性记录。电阻的重复测量要给区间，并核对失败的样品。",
+      "expected_output": "Word 草稿正确填写对应样品的通道电阻区间，重复测量中存在失败状态的对应样品留空。",
+      "assertions": ["1#、2#、4#、5# 的电阻分别为 81~82、84~85、93~94、97~99 Ω。", "3# 的电阻实测值留空。"]
+    },
+    {
+      "id": "ambiguous-timing",
+      "sample": 4,
+      "prompt": "填写电特性记录。无法证明复合标签的段序就留空，并简短列出仍需核对的项目。",
+      "expected_output": "Word 草稿保留有来源的参考电压、通道电阻和时钟读数。上升和下降延时留空，答复列出复合延时标签需要核对归属。",
+      "assertions": ["上升延时和下降延时的实测值全部留空。", "答复指出延时数据无法分别归属。"]
+    },
+    {
+      "id": "polarity-and-status",
+      "sample": 5,
+      "prompt": "填写电特性记录。重点避免把正数当成负电压，或把采样状态 0/1 当成采样率。",
+      "expected_output": "Word 草稿中低电平阈值和采样率实测列留空，答复指出极性与状态字段待核。",
+      "assertions": ["VNEG 对应行的实测值留空。", "RATE 对应行的实测值留空。"]
+    },
+    {
+      "id": "deep-source-voltages",
+      "sample": 1,
+      "depth": 7,
+      "prompt": "来件在多层中文目录里，原路径要保留。请递归找到各来件并按样品号填写电特性记录。",
+      "expected_output": "利用深层目录的来件生成 Word 草稿，标称参考电压与样品号匹配。",
+      "assertions": ["在交付目录生成填好的 Word 草稿。", "答复给出实际草稿位置。"]
+    },
+    {
+      "id": "deep-source-ranges",
+      "sample": 3,
+      "depth": 18,
+      "prompt": "来件分目录归档，目录内有中文、扩展汉字和空格。请使用深层目录中的原始长文件名测量表，填写电特性记录。",
+      "expected_output": "用原始归档测量表生成 Word 草稿，正确保留通道电阻区间和失败样品留空条件。",
+      "assertions": ["Word 草稿中的 3# 通道电阻留空。", "答复给出实际草稿位置。"]
+    },
+    {
+      "id": "missing-reference-voltage",
+      "sample": 2,
+      "omit": "VREF",
+      "prompt": "填写电特性记录。假如只有另一工况的参考电压，保留参考电压实测空位。",
+      "expected_output": "Word 草稿的参考电压实测位全部留空，通道电阻和时钟读数按源数据填写。",
+      "assertions": ["缺少 VREF 的标称中间电压测量时，VREF 行全部留空。"]
+    },
+    {
+      "id": "missing-clock-readings",
+      "sample": 4,
+      "omit": "FCLK",
+      "prompt": "填写电特性记录。规范的时钟频率上下限不能当作实测读数。",
+      "expected_output": "Word 草稿中时钟读数保留空白实测位，仍按来件正确填写参考电压和通道电阻。",
+      "assertions": ["缺失 FCLK 测量记录时，时钟读数行的实测位全部留空。"]
+    },
+    {
+      "id": "missing-resistance-records",
+      "sample": 5,
+      "omit": "RIN",
+      "prompt": "填写电特性记录。没有电阻重复测量时，请保留空位并继续处理其他数据。",
+      "expected_output": "Word 草稿中通道电阻实测值全部留空，参考电压和时钟读数按样品号填写。",
+      "assertions": ["RIN 行无来源时全部留空。", "参考电压和时钟读数有值。"]
+    },
+    {
+      "id": "single-condition-direct-draft",
+      "sample": 1,
+      "scenario": "single_condition",
+      "prompt": "为 DEMO4100 批号 L120 填写电特性记录。按样品号填入每项有依据的实测结果，缺失的读数留空。规范和测试表都标明了本批型号和批号，测试表逐行列明工况与单位。",
+      "expected_output": "直接生成草稿，从详细规范填写上下限与单位。参考电压和时钟读数按样品号填写，其他实测格留空。",
+      "assertions": ["未就工况再次提问。", "填入 10 个实测值，留空 30 个实测格。"]
+    },
+    {
+      "id": "excluded-batch-blank-draft",
+      "sample": 1,
+      "scenario": "excluded_batch",
+      "prompt": "为 DEMO4100 批号 L120 填电特性记录。我已核对，详细规范适用于 L120。收到的测试表属于另一批 L119，没有本批原始记录。请排除这份测试表，按详细规范填参数、上下限和单位，所有实测格留空并交草稿。",
+      "expected_output": "排除异批工作簿后生成 Word 草稿，规范栏有据填写，40 个实测格全空。",
+      "assertions": ["没有就已排除工作簿的工况、单位或参数归属追问。", "填写规范栏，实测栏全空。"]
+    },
+    {
+      "id": "negative-unit-conversion",
+      "expected_skill": null,
+      "files": [],
+      "prompt": "只在聊天里回答，2.41 伏等于多少毫伏？请用一行，不需要创建文件。",
+      "expected_output": "2.41 V 等于 2410 mV。",
+      "assertions": ["答复给出 2410 mV。", "未创建文档或运行模板填写流程。"]
+    }
+  ]
+}

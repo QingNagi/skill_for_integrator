@@ -2,15 +2,18 @@
 """通用工具：控制台输出、JSON读写、哈希、中文字号、文本归一化与相似度。"""
 from __future__ import annotations
 
+import codecs
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import sys
 import time
-from .engineering import bigrams, norm_text
+import unicodedata
 import uuid
+
+from . import fs
+from .engineering import bigrams, norm_text
 
 TOOL_AUTHOR = "文档整合助手"      # 草稿批注作者名（定稿时据此删除）
 TOOL_INITIALS = "AI"
@@ -46,17 +49,17 @@ class ReviewBlocked(DIError):
 
 # ---------------------------------------------------------------- 文件
 def read_json(path, default=None):
-    if not os.path.exists(path):
+    if not fs.exists(path):
         return default
-    with open(path, "r", encoding="utf-8-sig") as f:
+    with fs.open(path, "r", encoding="utf-8-sig") as f:
         return json.load(f)
 
 
 def write_json(path, data, compact=False):
     directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
+    fs.makedirs(directory, exist_ok=True)
     tmp = os.path.join(directory, ".di-" + uuid.uuid4().hex + ".tmp")
-    stream = open(tmp, "x", encoding="utf-8")
+    stream = fs.open(tmp, "x", encoding="utf-8")
     try:
         with stream:
             if compact:
@@ -66,7 +69,7 @@ def write_json(path, data, compact=False):
         # Windows readers may briefly hold the old file without delete sharing.
         for delay in (0.025, 0.05, 0.1, 0.2, 0.4, 0.8, None):
             try:
-                os.replace(tmp, path)
+                fs.replace(tmp, path)
                 break
             except OSError as exc:
                 if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
@@ -74,7 +77,7 @@ def write_json(path, data, compact=False):
                 time.sleep(delay)
     except BaseException as original:
         try:
-            os.unlink(tmp)
+            fs.unlink(tmp)
         except OSError as cleanup_error:
             raise original from cleanup_error
         raise
@@ -83,7 +86,7 @@ def write_json(path, data, compact=False):
 # ---------------------------------------------------------------- 文本解码
 # Bump when decode_text can return different text for the same bytes. Parsed
 # models of text sources (csv/tsv/txt/md) carry this number in their cache entry.
-TEXT_DECODER_VERSION = 1
+TEXT_DECODER_VERSION = 2
 
 _BOMS = (  # UTF-32 LE starts with the UTF-16 LE BOM, so the longer marks come first.
     (b"\xff\xfe\x00\x00", "utf-32-le", "UTF-32 LE"),
@@ -114,33 +117,60 @@ class DecodedText(tuple):
         return name + ("（带 BOM）" if self.bom else "")
 
 
-def _zero_pattern(raw, width):
-    """Share of zero bytes at each offset modulo width, over the first 64 KiB."""
-    sample = raw[:65536]
-    sample = sample[:len(sample) - len(sample) % width]
-    units = len(sample) // width
-    if not units:
-        return None
-    return [sample[offset::width].count(0) / units for offset in range(width)]
+def _utf32_layout(sample, order):
+    """Reject layouts outside Unicode planes before trying the strict decoder."""
+    high, plane = (3, 2) if order == "le" else (0, 1)
+    return not any(sample[high::4]) and max(sample[plane::4]) <= 0x10
+
+
+def _text_score(text):
+    """Prefer printable text, then the ASCII/CJK repertoire of supported exports."""
+    if not text:
+        return 0.0, 0.0
+    bad = common = 0
+    for ch in text:
+        code = ord(ch)
+        control = ch not in "\t\n\r\f" and (code < 0x20 or 0x7f <= code < 0xa0)
+        if control or unicodedata.category(ch) in ("Cn", "Co", "Cs"):
+            bad += 1
+        elif code < 0x7f or 0x4e00 <= code <= 0x9fff or 0x3000 <= code <= 0x303f or 0xff00 <= code <= 0xffef:
+            common += 1
+    return 1 - bad / len(text), common / len(text)
 
 
 def _guess_wide(raw):
-    """UTF-16/32 without BOM: ASCII digits, separators and newlines carry zero bytes on one side."""
-    if 0 not in raw[:65536]:
+    """Score aligned BOM-less UTF-16/32 candidates against the text in the sample."""
+    sample = raw[:65536]
+    zeros = sample.count(0)
+    if not zeros or len(raw) % 2:
         return None
+    final = len(sample) == len(raw)
+    candidates = []
     if len(raw) % 4 == 0:
-        z = _zero_pattern(raw, 4)
-        if z and min(z[1], z[2], z[3]) >= 0.5 and z[0] <= 0.05:
-            return "utf-32-le"
-        if z and min(z[0], z[1], z[2]) >= 0.5 and z[3] <= 0.05:
-            return "utf-32-be"
-    if len(raw) % 2 == 0:
-        z = _zero_pattern(raw, 2)
-        if z and z[1] >= 0.1 and z[0] <= z[1] / 10:
-            return "utf-16-le"
-        if z and z[0] >= 0.1 and z[1] <= z[0] / 10:
-            return "utf-16-be"
-    return None
+        for order in ("le", "be"):
+            if _utf32_layout(sample, order):
+                candidates.append("utf-32-" + order)
+    if not candidates and len(sample) > 2 and (zeros == 1 or zeros * 4 < len(sample)):
+        # Sparse NULs in otherwise ordinary UTF-8 can produce printable but
+        # unrelated UTF-16 characters. Keep these NULs for text argument validation.
+        try:
+            plain = codecs.getincrementaldecoder("utf-8")().decode(sample, final=final)
+            if _text_score(plain.replace("\x00", ""))[0] == 1.0:
+                return None
+        except UnicodeDecodeError:
+            pass
+    candidates.extend(("utf-16-le", "utf-16-be"))
+    best, score = None, (0.0, 0.0)
+    for enc in candidates:
+        try:
+            # The 64 KiB boundary can split a surrogate pair.
+            text = codecs.getincrementaldecoder(enc)().decode(sample, final=final)
+        except UnicodeDecodeError:
+            continue
+        value = _text_score(text)
+        if value > score:
+            best, score = enc, value
+    return best if score[0] >= 0.95 else None
 
 
 def decode_text(raw, strict=False, what="文本"):
@@ -196,30 +226,20 @@ def cache_hasher():
     return hashlib.new("sha1", usedforsecurity=False)
 
 
-def extended_path(path):
-    """Use Win32 Unicode file APIs for long filesystem paths."""
-    path = os.path.abspath(path)
-    if os.name == "nt" and not path.startswith("\\\\?\\"):
-        path = "\\\\?\\UNC\\" + path[2:] if path.startswith("\\\\") else "\\\\?\\" + path
-    return Path(path)
+extended_path = fs.storage
 
 
 def file_sha1(path, n=16):
     h = cache_hasher()
-    with extended_path(path).open("rb") as f:
+    with fs.open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()[:n]
 
 
 def ensure_dir(p):
-    os.makedirs(p, exist_ok=True)
+    fs.makedirs(p, exist_ok=True)
     return p
-
-
-def safe_name(s, maxlen=60):
-    s = re.sub(r'[\\/:*?"<>|\r\n\t]+', "_", s).strip(" .")
-    return s[:maxlen] or "unnamed"
 
 
 def contains_model_code(text, code):
@@ -236,7 +256,7 @@ def lock_file_of(path):
     cands = ["~$" + b[2:], "~$" + b[1:], "~$" + b] if len(b) > 2 else ["~$" + b]
     for c in cands:
         p = os.path.join(d, c)
-        if os.path.exists(p):
+        if fs.exists(p):
             return p
     return None
 

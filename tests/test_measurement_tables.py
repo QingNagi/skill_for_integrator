@@ -66,3 +66,11 @@ class SpecSelectionTests(unittest.TestCase):
         p = self.plan(filled=True, effect={"table": "S2:T0"})
         self.assertTrue(any("9" in item.get("why", "") for item in p.stale))
         self.assertFalse(any(op["op"] == "set_cell" for op in p.ops))
+
+    def test_extreme_column_headers_are_read_as_their_bound_direction(self):
+        from dilib.tablemap import role_of
+        self.assertEqual(role_of(["极值最小"])[0], "min")
+        self.assertEqual(role_of(["极值最大"])[0], "max")
+        self.assertEqual(role_of(["下限"])[0], "min")
+        self.assertEqual(role_of(["上限"])[0], "max")
+        self.assertEqual(role_of(["极值"])[0], "limit")

@@ -4,6 +4,7 @@ import re
 import sys
 
 from pathlib import Path
+from . import fs
 
 
 # ---- 环境汇总（doctor 用）：每一项探测失败都降级成文字，不抛异常
@@ -25,10 +26,10 @@ def _progid_ver(progid):
 
 
 def _lo_version(path):
-    installation = Path(path).resolve().parent.parent
+    installation = fs.resolve(Path(path)).parent.parent
     registry = installation / "share" / "registry" / "main.xcd"
     try:
-        with registry.open("rb") as stream:
+        with fs.open(registry, "rb") as stream:
             data = stream.read(8 * 1024 * 1024)
         for name in (b"ooSetupVersionAboutBox", b"ooSetupVersion"):
             match = re.search(rb'<prop\s+oor:name="' + name + rb'">\s*<value>([0-9]+(?:\.[0-9]+){1,3})</value>', data)
@@ -71,6 +72,26 @@ def environment_lines():
     from . import __version__
     lines.insert(0, 'traced-template-fill ' + __version__)
     lines += _office_lines()
+    if os.name == 'nt':
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem") as key:
+                enabled = bool(winreg.QueryValueEx(key, 'LongPathsEnabled')[0])
+            state = '启用' if enabled else '关闭'
+        except FileNotFoundError:
+            state = '关闭（系统默认）'
+        except OSError:
+            state = '不可读取'
+        lines.append('Windows 系统长路径开关：' + state)
+    from .stage import describe
+    staging = describe()
+    lines.append('办公软件暂存模式：' + staging["mode"])
+    for name, engine in staging["engines"].items():
+        if engine["root"]:
+            lines.append('  %s：%s，根路径 %s 码元，余量 %s，预算上限 %s'
+                         % (name, engine["root"], engine["root_units"], engine["remaining"], engine["limit"]))
+        else:
+            lines.append('  %s：%s' % (name, engine.get("error") or "暂无可用暂存目录"))
     try:
         from . import _bootstrap as bs
     except Exception as e:

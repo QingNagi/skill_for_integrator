@@ -16,6 +16,7 @@ from .safe_xml import parse_xml
 
 from .common import DIError, decode_text, short
 from .text_patterns import CAPTION_RE, HEAD_PATTERNS
+from . import fs
 
 S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 RNS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
@@ -66,7 +67,7 @@ def _excel_date(v, date1904=False):
 
 
 def read_xlsx(path):
-    with zipfile.ZipFile(path) as z:
+    with fs.zip_open(path) as z:
         validate_package_limits(z)
         return _read_xlsx(path, z)
 
@@ -253,7 +254,7 @@ def _chart_xml(data):
 def read_xls(path):
     """旧版 .xls：优先 xlrd，否则由调用方先转换为 xlsx。"""
     import xlrd  # noqa
-    book = xlrd.open_workbook(path, formatting_info=True)
+    book = xlrd.open_workbook(str(fs.storage(path)), formatting_info=True)
     sheets, warnings = [], []
     for sh in book.sheets():
         if sh.visibility:
@@ -291,7 +292,7 @@ def read_xls(path):
 
 def _decode_export(path):
     """Decode a text export once, before any delimiter or heading detection."""
-    with open(path, "rb") as stream:
+    with fs.open(path, "rb") as stream:
         raw = stream.read()
     return decode_text(raw, what="文本文件")
 
@@ -662,7 +663,7 @@ def cjk_space(t):
 
 def _pdf_pypdf(path):
     import pypdf
-    with open(path, "rb") as stream:
+    with fs.open(path, "rb") as stream:
         return _read_pypdf(pypdf.PdfReader(stream), path)
 
 

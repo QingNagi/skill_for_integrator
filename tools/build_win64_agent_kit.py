@@ -103,7 +103,7 @@ def build_kit(output, sources, vendor=None, runtime_only=False):
                 put(archive, top + "README.md", templates / "runtime.md")
             else:
                 put(archive, top + "run.ps1", launcher.encode("utf-8-sig"))
-                for name in ("install.ps1", "README.md"):
+                for name in ("install.ps1", "README.md", *bundle.USER_GUIDE_FILES):
                     put(archive, top + name, templates / name)
                 put(archive, top + "run.sh", (templates / "windows-bash.sh").read_text(encoding="utf-8"))
                 docs = [root / "SKILL.md", root / "vendor/README.md", root / "THIRD_PARTY_NOTICES.md"]

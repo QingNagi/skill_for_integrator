@@ -1,0 +1,71 @@
+name: Skill source Tier 3
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  claude-code:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.13'
+      - name: Install the evaluator and fixture generation dependencies
+        run: |
+          python -m pip download --only-binary=:all: --no-deps -d "$RUNNER_TEMP" skillevaluator==1.2.1
+          cd "$RUNNER_TEMP"
+          echo 'cfdd052adbcab802151017b3a283cbdeda33f80a71472ba193c8c1ffccc9cb9b  skillevaluator-1.2.1-py3-none-any.whl' | sha256sum -c -
+          python -m pip install './skillevaluator-1.2.1-py3-none-any.whl[tier3]' 'python-docx==1.2.0' 'openpyxl==3.1.5'
+      - name: Verify grading and stage the reviewed synthetic dataset
+        run: |
+          python -B evals/test_grader.py
+          python -B evals/prepare.py "$RUNNER_TEMP/traced-template-fill"
+          skillevaluator tier3 validate "$RUNNER_TEMP/traced-template-fill" --strict --harbor-contract
+      - name: Compare Claude Code with and without the skill in Docker
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          SKILL_EVAL_LLM_PROVIDER: nv_build
+          SKILL_EVAL_GOAL_ACCURACY_BUDGET: '24000'
+        run: |
+          : "${NVIDIA_API_KEY:?Set the NVIDIA_API_KEY Actions secret for Tier 3.}"
+          docker info --format '{{.ServerVersion}}'
+          docker compose version
+          evaluator_status=0
+          skillevaluator tier3 evaluate "$RUNNER_TEMP/traced-template-fill" \
+            --agents claude-code --env-mode docker \
+            --n-attempts 1 --n-concurrent 2 --timeout-multiplier 2.5 --results-dir "$RUNNER_TEMP/tier3-runs" \
+            --evaluated-source-repository "$GITHUB_REPOSITORY" --evaluated-source-revision "$GITHUB_SHA" \
+            --verbose || evaluator_status=$?
+          python - "$RUNNER_TEMP/tier3-runs/traced-template-fill" "$evaluator_status" <<'PY'
+          import json
+          from pathlib import Path
+          import re
+          import sys
+          from skillevaluator.reporting.base import assess_tier3_evidence
+
+          reports = list(Path(sys.argv[1]).glob("*/report.html"))
+          if len(reports) != 1:
+              sys.exit(f"Expected one official Tier 3 report, found {len(reports)}")
+          # In 1.2.1 raw result.json stores trial results. The native HTML report
+          # embeds the canonical assessment payload, including the summary.
+          canonical = re.findall(r'<script type="application/json" id="tier3-full">(.*?)</script>',
+                                 reports[0].read_text(encoding="utf-8"), flags=re.DOTALL)
+          if len(canonical) != 1:
+              sys.exit("Expected exactly one canonical assessment in the official report")
+          outcome = assess_tier3_evidence([], json.loads(canonical[0]), expected_skill_name="traced-template-fill")
+          print(f"Tier 3: {outcome.status}; complete evidence: {outcome.evidence_complete}")
+          if outcome.status != "pass" or not outcome.evidence_complete:
+              sys.exit(outcome.reason)
+          sys.exit(int(sys.argv[2]))
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: skill-source-tier3-claude-code
+          path: |
+            ${{ runner.temp }}/tier3-runs/traced-template-fill/*/result.json
+            ${{ runner.temp }}/tier3-runs/traced-template-fill/*/report.html
+            ${{ runner.temp }}/tier3-runs/traced-template-fill/*/tier3-benchmark.md

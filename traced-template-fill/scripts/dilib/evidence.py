@@ -7,8 +7,9 @@ from pathlib import Path
 
 from .common import DIError, ReviewBlocked, decode_text, read_json, write_json
 from .preferences import locked_preferences, project_dir
+from . import fs
 
-RULES = Path(__file__).resolve().parents[2] / "config" / "rules"
+RULES = fs.resolve(Path(__file__)).parents[2] / "config" / "rules"
 TYPES = {
     "src:verify": "批次身份", "src:spec": "规范适用", "td:source": "批次身份", "td:sheet": "批次身份",
     "td:samplemap": "样品对应", "td:duplicate": "样品对应", "td:no_suffix": "测试条件", "td:cond": "测试条件",
@@ -24,7 +25,7 @@ def digest(obj):
 
 
 def rule_pack(job):
-    files = {name: hashlib.sha256((RULES / name).read_bytes()).hexdigest() for name in ("aliases.json", "test-data.json")}
+    files = {name: hashlib.sha256(fs.read_bytes(RULES / name)).hexdigest() for name in ("aliases.json", "test-data.json")}
     return {"version": read_json(RULES / "test-data.json")["version"],
             "content_sha256": digest([files, job.data.get("rules", {})]),
             "sha256": digest([files, job.data.get("rules", {}), job.data.get("task", "")])}
@@ -77,13 +78,13 @@ def shared_key(job, q, pack):
 def reusable_answers(job, questions):
     folder = project_dir(job) / "facts"
     reusable = {}
-    if not folder.is_dir():
+    if not fs.is_dir(folder):
         return reusable
     pack = rule_pack(job)
     for q in questions:
         key = shared_key(job, q, pack)
         record = read_json(folder / (key + ".json"), {}) if key else {}
-        if record and record.get("origin_job") == Path(job.dir).resolve().as_posix():
+        if record and record.get("origin_job") == fs.resolve(Path(job.dir)).as_posix():
             original = record["answer"]
             if original.get("fp") != job.fingerprint() or original.get("rule_sha256", pack["sha256"]) != pack["sha256"]:
                 continue
@@ -138,7 +139,7 @@ def save_plan_facts(job, plan, answers, manifest=None):
             if skey and published.get(skey) != by_key[key]:
                 folder = project_dir(job) / "facts"
                 with locked_preferences(folder):
-                    write_json(folder / (skey + ".json"), {"scope": skey, "origin_job": Path(job.dir).resolve().as_posix(),
+                    write_json(folder / (skey + ".json"), {"scope": skey, "origin_job": fs.resolve(Path(job.dir)).as_posix(),
                                                           "question": key, "answer": answer})
                     published[skey] = by_key[key]
 
@@ -159,7 +160,7 @@ def save_plan_facts(job, plan, answers, manifest=None):
 
 def read_csv_evidence(path):
     try:
-        raw = Path(path).read_bytes()
+        raw = fs.read_bytes(Path(path))
         # Strict: evidence never falls back to Latin-1. UTF-16 covers Excel "Unicode text" exports.
         text = decode_text(raw, strict=True, what="证据 CSV ").text
         reader = csv.DictReader(io.StringIO(text, newline=""), strict=True)
@@ -176,10 +177,10 @@ def read_csv_evidence(path):
 def program_manifest_issue(path, rows, job):
     """Keep job products and explicitly provisional declarations out of measured results."""
     if path:
-        parents = Path(path).resolve().parents
+        parents = fs.resolve(Path(path)).parents
         current = getattr(job, "dir", None)
-        if (current and Path(current).resolve() in parents) or any(
-                (p / "job.json").is_file() and (p / "questions.json").is_file() for p in parents):
+        if (current and fs.resolve(Path(current)) in parents) or any(
+                fs.is_file(p / "job.json") and fs.is_file(p / "questions.json") for p in parents):
             return "该清单位于技能生成的任务目录内。请提供审核人收到的原测试程序清单。"
     for row in rows:
         status = " ".join(str(row.get(k) or "") for k in ("备注", "状态", "审核状态")).casefold()
@@ -218,7 +219,7 @@ def program_answers(qs, items, path, job=None):
         answers.append(qid + "=测试程序清单")
     if not {"来源", "测试号"} <= rows[0].keys() or not ({"单位", "条件", "段序"} & rows[0].keys()):
         raise DIError("程序清单须注明来源、测试号及单位、条件或段序。")
-    return answers, {"file": Path(path).name, "path": str(Path(path).resolve()), "sha256": sha,
+    return answers, {"file": Path(path).name, "path": str(fs.resolve(Path(path))), "sha256": sha,
                      "effects": effects, "rows": rows, "binding": binding}
 
 
@@ -271,7 +272,7 @@ def review_rows(job, qs):
     for q in qs:
         if q.get("answered"):
             continue
-        sig = digest([Path(job.dir).resolve().as_posix(), q.get("input_fp"), q["key"], q["options"], q.get("affected_cells", []), pack])
+        sig = digest([fs.resolve(Path(job.dir)).as_posix(), q.get("input_fp"), q["key"], q["options"], q.get("affected_cells", []), pack])
         options = " / ".join("%d %s" % (i, o["label"]) for i, o in enumerate(q["options"], 1))
         for c in q.get("affected_cells") or [{}]:
             values = [c.get("target"), c.get("symbol"), c.get("sample"), c.get("candidate"), c.get("source"),
@@ -281,7 +282,7 @@ def review_rows(job, qs):
 
 
 def export_review_sheet(job, plan, path):
-    with open(path, "w", encoding="utf-8-sig", newline="") as stream:
+    with fs.open(path, "w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=FIELDS)
         writer.writeheader()
         writer.writerows(review_rows(job, plan["questions"]))
@@ -322,7 +323,7 @@ def sheet_submission(job, qs, path):
     for qid, pos in expected:
         if qid in chosen and (qid, pos) not in answered:
             raise DIError("%s 的决定覆盖整组，请核对每个位置并填写同一决定。"% qid)
-    metadata = {qid: {"file": Path(path).name, "path": str(Path(path).resolve()), "sha256": sha,
+    metadata = {qid: {"file": Path(path).name, "path": str(fs.resolve(Path(path))), "sha256": sha,
                       "notes": notes.get(qid, [])} for qid in chosen}
     return ["%s=%d" % item for item in chosen.items()], metadata
 

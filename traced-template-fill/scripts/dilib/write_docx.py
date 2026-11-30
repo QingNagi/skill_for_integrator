@@ -6,17 +6,18 @@ import copy
 import datetime
 import os
 import re
-import shutil
-from collections import Counter
 from xml.etree import ElementTree as ET
 
 from .common import TOOL_AUTHOR, TOOL_INITIALS, ensure_dir, norm_text, read_json, short, write_json
 from .decisions import protected_question
+from .filetypes import EXCEL_INPUT
 from .ooxml import (CT_COMMENTS, IMAGE_CT, NS, PPR_ORDER, RPR_ORDER, RT_COMMENTS, RT_HYPERLINK, RT_IMAGE, TBLPR_ORDER,
                     TCPR_ORDER, TRPR_ORDER, W_P, W_PPR, W_R, W_RPR, W_T, W_TBL, W_TC, W_TR, W_VAL, XML_NS, Package,
                     get_ppr, make_par, make_ppr, make_rpr, make_run, parse_xml_fragment, qn, remove_child, set_child, w)
 from .profile import size_pt
 from .read_docx import DocxReader
+from .names import snapshot_names
+from . import fs
 
 EMU_PER_CM = 360000
 START_MARKS = {w("bookmarkStart"), w("commentRangeStart")}
@@ -58,24 +59,9 @@ class Snapshots:
 
     def file_for(self, alias):
         if not self.names:
-            candidates = {}
-            for source in self.job.data["sources"]:
-                key = source["alias"]
-                md = self.job.model(key).m
-                base = os.path.basename(md["path"])
-                ext = os.path.splitext(md["work"])[1].lower()
-                if ext in (".docx", ".xlsx") and os.path.splitext(base)[1].lower() != ext:
-                    base = os.path.splitext(base)[0] + ext
-                candidates[key] = base
-            counts = Counter(name.casefold() for name in candidates.values())
-            reserved = set(counts)
-            for key, base in candidates.items():
-                if counts[base.casefold()] > 1:
-                    base = key + "_" + base
-                    while base.casefold() in reserved:
-                        base = key + "_" + base
-                self.names[key] = base
-                reserved.add(base.casefold())
+            keys = (source["alias"] for source in self.job.data["sources"])
+            models = ((key, self.job.model(key).m) for key in keys)
+            self.names = snapshot_names((key, md["path"], md["work"]) for key, md in models)
         return self.names[alias]
 
     def link(self, alias, ref):
@@ -87,10 +73,8 @@ class Snapshots:
         if md["type"] in ("docx",):
             self.refs.setdefault(alias, set()).add(ref)
             anchor = bm_name(ref)
-        elif md["type"] == "xlsx":
+        elif md["type"] == "xlsx" and os.path.splitext(fn)[1].lower() in EXCEL_INPUT:
             anchor = ref if "!" in ref else None
-        elif md["type"] == "pdf":
-            anchor = None
         tip = "原文件：%s  位置：%s" % (os.path.basename(md["path"]), ref)     # 只写文件名，不带本机路径
         return rel, anchor, tip
 
@@ -103,7 +87,7 @@ class Snapshots:
                 self._docx(md["work"], dst, self.refs.get(alias, set()))
             else:
                 src = md["work"] if md["type"] == "xlsx" and md["work"].lower().endswith(".xlsx") else md["path"]
-                shutil.copy2(src, dst)
+                fs.copy2(src, dst)
         write_json(self.reg_file, {k: sorted(v) for k, v in self.refs.items()})
 
     def _docx(self, work, dst, refs):
@@ -540,8 +524,8 @@ class DocxWriter:
             return None
         fp = info.get("file")
         data = None
-        if fp and os.path.exists(fp):
-            data = open(fp, "rb").read()
+        if fp and fs.exists(fp):
+            data = fs.read_bytes(fp)
         elif info.get("part"):
             try:
                 data = Package(md["work"]).parts.get(info["part"])
@@ -781,6 +765,46 @@ class DocxWriter:
                 if m and len(t) < 60:
                     cnt[m.group(1)] = max(cnt[m.group(1)], int(m.group(2)))
 
+    # ------------------------------------------------------------ 排版保护
+    def freeze_table_layout(self, ops):
+        """Keep a filled template table at its designed width.
+
+        Word treats a table without <w:tblLayout> as auto-fit and widens it when filled values
+        are longer than the empty cells. The template's tblGrid still records the designed
+        widths, so make those widths authoritative for the tables this draft wrote into.
+        """
+        tables = set()
+        for op in ops:
+            for key in ("cell", "anchor"):
+                match = re.match(r"^(T\d+)\.", op.get(key) or "")
+                if match:
+                    tables.add(match.group(1))
+            if op.get("op") == "add_rows" and op.get("table"):
+                tables.add(op["table"])
+        for tid in sorted(tables, key=lambda value: int(value[1:]) if value[1:].isdigit() else 0):
+            tbl = self.el.get(tid)
+            if tbl is None:
+                continue
+            grid = tbl.find(w("tblGrid"))
+            widths = [int(col.get(w("w")) or 0) for col in grid.findall(w("gridCol"))] if grid is not None else []
+            if not widths or sum(widths) <= 0:
+                continue
+            tblpr = tbl.find(w("tblPr"))
+            if tblpr is None:
+                tblpr = ET.Element(w("tblPr"))
+                tbl.insert(0, tblpr)
+            layout = tblpr.find(w("tblLayout"))
+            if layout is not None and (layout.get(w("type")) or "").lower() == "fixed":
+                continue
+            set_child(tblpr, "tblLayout", TBLPR_ORDER, {"type": "fixed"}, replace=True)
+            tblw = tblpr.find(w("tblW"))
+            if tblw is None or (tblw.get(w("type")) or "").lower() in ("", "auto"):
+                set_child(tblpr, "tblW", TBLPR_ORDER, {"w": str(sum(widths)), "type": "dxa"}, replace=True)
+            if tblpr.find(w("tblCellMar")) is None:
+                margins = set_child(tblpr, "tblCellMar", TBLPR_ORDER)
+                for side in ("left", "right"):
+                    ET.SubElement(margins, w(side), {w("w"): "72", w("type"): "dxa"})
+
     # ------------------------------------------------------------ 执行
     def apply(self, ops, tmp_dir):
         struct = [o for o in ops if o["op"] == "add_rows"]
@@ -816,6 +840,7 @@ class DocxWriter:
                 for q in self.word_questions:
                     self.add_comment(anchor, anchor, q["text"], [], warn=True)
                 self.job.data.setdefault("word_questions", {})[os.path.basename(self.draft_path)] = self.word_questions
+        self.freeze_table_layout(ops)
         self.number_captions()
         self.snap.build()
         reordered = self.pkg.normalize_cell_properties()

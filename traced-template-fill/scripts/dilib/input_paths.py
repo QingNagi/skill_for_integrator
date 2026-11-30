@@ -1,22 +1,22 @@
 """Resolve file arguments, batch source lists and workspace filename searches."""
 import csv
 import datetime
-import glob
 import hashlib
 from io import StringIO
 import os
 import re
 import zipfile
 
-from .common import bigrams, extended_path, out, token_scores
-from .job import DOC_TYPES
+from .common import bigrams, out, token_scores
+from .filetypes import DOC_TYPES
+from . import fs
 
 
 def split_paths(value):
     """An existing literal path wins over the legacy semicolon list syntax."""
     if not value or not value.strip():
         return []
-    if (';' not in value and '"' not in value) or extended_path(value).exists():
+    if (';' not in value and '"' not in value) or fs.exists(value):
         return [value]
     return [p for p in next(csv.reader(StringIO(value, newline=""), delimiter=";")) if p.strip()]
 
@@ -28,7 +28,7 @@ def join_paths(paths):
 
 
 def expand_pattern(pattern):
-    return [pattern] if extended_path(pattern).is_file() else glob.glob(pattern)
+    return [pattern] if fs.is_file(pattern) else fs.glob(pattern)
 
 
 VERSION_MARKS = re.compile(r"(?i)(?<![A-Za-z])(?:v|ver|rev)[ ._-]?\d+(?:\.\d+)*|[（(][^（）()]{0,16}(?:版|修订|变更|备案)[^（）()]{0,16}[）)]"
@@ -37,18 +37,18 @@ VERSION_MARKS = re.compile(r"(?i)(?<![A-Za-z])(?:v|ver|rev)[ ._-]?\d+(?:\.\d+)*|
 
 def file_details(path):
     """Size, time, digest and version marks that tell same-name files apart. Personal metadata is not read."""
-    st = os.stat(path)
+    st = fs.stat(path)
     info = {"size": st.st_size, "modified": datetime.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
             "marks": VERSION_MARKS.findall(os.path.basename(path))}
     if st.st_size <= 256 * 1024 * 1024:
         digest = hashlib.sha256()
-        with open(path, "rb") as stream:
+        with fs.open(path, "rb") as stream:
             for chunk in iter(lambda: stream.read(1 << 20), b""):
                 digest.update(chunk)
         info["sha256"] = digest.hexdigest()
     if path.lower().endswith((".docx", ".docm", ".xlsx", ".xlsm")):
         try:
-            with zipfile.ZipFile(path) as archive, archive.open("docProps/core.xml") as core_file:
+            with fs.zip_open(path) as archive, archive.open("docProps/core.xml") as core_file:
                 core = core_file.read(65536).decode("utf-8", "replace")
         except (OSError, KeyError, zipfile.BadZipFile, RuntimeError):
             core = ""
@@ -92,10 +92,10 @@ def cmd_find(a):
     seen, results = set(), []
     excluded = {"整合输出", "_缓存", ".git", "node_modules", ".claude", ".agents", ".codex", ".doc-integrator"}
     for directory in dict.fromkeys(os.path.abspath(d) for d in dirs):
-        if not os.path.isdir(directory):
+        if not fs.is_dir(directory):
             continue
         base_level = directory.rstrip(os.sep).count(os.sep)
-        for root, subdirs, files in os.walk(directory):
+        for root, subdirs, files in fs.walk(directory):
             if depth is not None and root.rstrip(os.sep).count(os.sep) - base_level >= depth:
                 subdirs.clear()
             else:

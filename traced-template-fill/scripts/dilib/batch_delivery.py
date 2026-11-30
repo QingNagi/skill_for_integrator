@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import re
 from urllib.parse import quote
+from . import fs
+from .names import fit_name
 
 
 def markdown_text(value):
@@ -13,7 +15,7 @@ def markdown_text(value):
 
 
 def file_link(root, value):
-    path = Path(value).resolve()
+    path = fs.resolve(Path(value))
     try:
         url = quote(Path(os.path.relpath(path, root)).as_posix(), safe="/")
     except ValueError:
@@ -24,14 +26,15 @@ def file_link(root, value):
 def save_exclusive(directory, stem, data):
     version = 1
     while True:
-        name = stem + ("" if version == 1 else "_v%d" % version) + ".md"
+        suffix = ".md" if version == 1 else "_v%d.md" % version
+        name = fit_name(stem, suffix)
         path = directory / name
         try:
-            with path.open("xb") as stream:
+            with fs.open(path, "xb") as stream:
                 stream.write(data)
             return path
         except FileExistsError:
-            if path.is_file() and path.stat().st_size == len(data) and path.read_bytes() == data:
+            if fs.is_file(path) and fs.stat(path).st_size == len(data) and fs.read_bytes(path) == data:
                 return path
             version += 1
 
@@ -40,7 +43,7 @@ def write_delivery(batch, jobs, results):
     from .workflow import describe_item, review_summary
     directory = Path(jobs[0].dir).parent
     lines = ["# 批量草稿交付清单", ""]
-    fills = holds = unverified = 0
+    fills = holds = unverified = placed = 0
     historical = False
     for job, row in zip(jobs, results):
         if "review_summary" not in row:
@@ -53,11 +56,14 @@ def write_delivery(batch, jobs, results):
         fills += review["measurement_fills"]
         holds += review["measurement_holds"]
         unverified += row.get("unverified", 0)
+        placed += row.get("fills", 0)
+        draft = row.get("delivered_draft") or row["draft"]
+        snapshots = row.get("delivered_snapshots") or row["snapshots"]
         lines.extend(["## %s · %s" % (row["id"], markdown_text(Path(row["template"]).name)), "",
                       "- 模板 " + file_link(directory, row["template"]),
-                      "- 草稿 " + file_link(directory, row["draft"]),
+                      "- 草稿 " + file_link(directory, draft),
                       "- 审核报告 " + file_link(directory, row["report"]),
-                      "- 来源快照 " + file_link(directory, row["snapshots"]),
+                      "- 来源快照 " + file_link(directory, snapshots),
                       "- 实测已填 %d 格，留空 %d 格。" % (review["measurement_fills"], review["measurement_holds"])])
         if limited:
             lines.append("- 旧版计划仅能统计已登记的实测位置。")
@@ -72,12 +78,15 @@ def write_delivery(batch, jobs, results):
             lines.append("- 核对：" + markdown_text(describe_item(item)))
         for warning in dict.fromkeys(row.get("warnings", [])):
             lines.append("- 提示：" + markdown_text(warning))
+        for warning in row.get("path_warnings", []):
+            lines.append("- 路径提示：" + markdown_text(warning["message"]))
         lines.append("")
-    totals = "共 %d 份草稿，实测已填 %d 格、留空 %d 格，待核 %d 项。" % (len(results), fills, holds, unverified)
+    totals = "共 %d 份草稿，填入 %d 项，实测已填 %d 格、留空 %d 格，待核 %d 项。" % (
+        len(results), placed, fills, holds, unverified)
     if historical:
         totals += "含旧版计划时，数量按已登记位置统计。"
     lines[2:2] = [totals, ""]
-    batch_id = hashlib.sha256(str(batch.resolve()).encode("utf-8")).hexdigest()[:16]
+    batch_id = hashlib.sha256(str(fs.resolve(batch)).encode("utf-8")).hexdigest()[:16]
     path = save_exclusive(directory, "批量交付清单_" + batch_id, "\n".join(lines).encode("utf-8"))
     return {"delivery_report": str(path), "message": totals + " 模板、草稿、报告、快照与待核原因见 " + path.name,
             "measurement_fills": fills, "measurement_holds": holds}

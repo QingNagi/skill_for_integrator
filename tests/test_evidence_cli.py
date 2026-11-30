@@ -7,14 +7,27 @@ import json
 import os
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 from test_selfcheck import doc_xml, make_docx
 from dilib import cli, evidence
 from dilib.job import Job
+from dilib.ooxml import qn, w
+from dilib.planner import task_rules
 
 
 class EvidenceCLI(unittest.TestCase):
+    def test_task_voltage_summaries_report_normalized_conditions(self):
+        for task, condition in (("只使用中间电压 _Vnorm", "Vnorm"),
+                                ("只使用最小电压", "Vmin"),
+                                ("只使用最大电压", "Vmax")):
+            with self.subTest(task=task):
+                rules, summary = task_rules(task)
+                self.assertEqual(rules["cond_keep"], [condition])
+                self.assertEqual(summary, ["条件=仅" + condition])
+
     def test_manifest_before_questions_converts_and_replays_each_original_range(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -100,6 +113,7 @@ class EvidenceCLI(unittest.TestCase):
                     with contextlib.redirect_stdout(io.StringIO()) as output:
                         rc = cli.main(list(map(str, args)))
                     self.assertEqual(rc, 0, output.getvalue())
+                    return output.getvalue()
 
                 def new(name):
                     invoke("run", "-t", target, "-s", book, "--test-rules", rules, "--name", name, "--out", root)
@@ -148,8 +162,21 @@ class EvidenceCLI(unittest.TestCase):
                 self.assertTrue(set(evidence.TYPES.values()) <= fact_types)
                 self.assertTrue(any(f.get("evidence", {}).get("sha256") for f in facts.values()
                                     if isinstance(f.get("evidence"), dict)))
-                invoke("draft", second.dir)
-                self.assertTrue(second.drafts())
+                draft_output = invoke("draft", second.dir)
+                draft = Path(second.drafts()[-1])
+                self.assertEqual((draft.parent / "源文件快照" / book.name).read_bytes(), book.read_bytes())
+                with zipfile.ZipFile(draft) as archive:
+                    relationships = ET.fromstring(archive.read("word/_rels/comments.xml.rels"))
+                    csv_refs = {r.get("Id") for r in relationships if r.get("Target", "").endswith(book.name)}
+                    comments = ET.fromstring(archive.read("word/comments.xml"))
+                    links = [h for h in comments.iter(w("hyperlink")) if h.get(qn("r:id")) in csv_refs]
+                self.assertTrue(links)
+                self.assertTrue(all(not h.get(w("anchor")) for h in links))
+                self.assertTrue(any("Sheet1!" in h.get(w("tooltip"), "") for h in links))
+                report = Path(second.dir, "审核报告.md").read_text(encoding="utf-8")
+                for guidance in (report, draft_output):
+                    self.assertIn("CSV", guidance)
+                    self.assertIn("按批注中的位置", guidance)
                 before = evidence.decision_digest(second)
                 manifest.write_text(manifest.read_text(encoding="utf-8").replace("110,B", "110,A").replace("120,A", "120,B"),
                                     encoding="utf-8")

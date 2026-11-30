@@ -179,9 +179,14 @@ def describe_item(item):
 def delivery_message(result, version=None):
     """Text the agent can pass on as is: where the files are, what was filled and what to check."""
     summary = result.get("review_summary", {})
-    lines = ["草稿%s已生成：%s" % (" v%d " % version if version else "", result["draft"]),
+    draft = result.get("delivered_draft") or result["draft"]
+    snapshots = result.get("delivered_snapshots") or result["snapshots"]
+    lines = ["草稿%s已生成：%s" % (" v%d " % version if version else "", draft),
              "审核报告：%s" % result["report"],
-             "来源快照：%s（批注里的原文链接指向这里，请与草稿一起保留）" % result["snapshots"]]
+             "来源快照：%s（批注里的原文链接指向这里，请与草稿一起保留）" % snapshots]
+    if draft != result["draft"]:
+        lines.append("任务目录副本：%s" % result["draft"])
+        lines.append("如直接在交付副本上改过内容，定稿时用 `final <任务目录> --draft \"%s\"` 指定该副本。" % draft)
     holds = "；".join("%s %d 格" % (h["reason"], h["count"]) for h in summary.get("hold_reasons", []))
     lines.append("实测已填 %d 格，留空 %d 格%s。" % (summary.get("measurement_fills", 0), summary.get("measurement_holds", 0),
                                                  "（%s）" % holds if holds else ""))
@@ -215,6 +220,7 @@ def plan_result(job, plan):
               "next_action": "ask_user" if remaining else "draft",
               "pending": len(remaining), "questions": ask_form(shown[:4]), "all_questions": ask_form(shown, full=True),
               "details": job.p("questions.md")}
+    result["path_warnings"] = getattr(job, "data", {}).get("path_warnings", [])
     again = [ids[key] for key in plan.get("reconfirm") or [] if key in ids]
     if again:
         result.update(reconfirm=again, reason="来源核对的选择在回答之后发生变化，%s 需要重新确认" % "、".join(again))

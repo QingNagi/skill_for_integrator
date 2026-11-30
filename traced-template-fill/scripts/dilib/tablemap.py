@@ -5,6 +5,11 @@ from __future__ import annotations
 import re
 
 from .common import norm_text
+from .read_other import col_index, col_letter
+
+SHEET_TABLE_RE = re.compile(r"^X\d+$")
+HEADER_FIELDS = ("cond", "min", "max", "unit", "limit", "typ", "method")
+ROLE_SCORE = {"name": 6, "symbol": 5, "cond": 4, "min": 2, "max": 2, "unit": 2, "limit": 2, "typ": 1, "method": 1}
 
 ROLE_WORDS = [
     ("symbol", ["参数符号", "符号", "代号", "symbol"]),
@@ -41,10 +46,114 @@ def role_of(path):
                 if n.startswith(w_):
                     note = p.strip()[len(w_):] if p.strip().lower().startswith(w_) else ""
                     note = re.sub(r"^[\s：:（(]+|[）)\s]+$", "", note) if note else ""
-                    if role == "limit" and len(path) > 1:
-                        break
+                    if role == "limit":
+                        if len(path) > 1:
+                            break
+                        # “极值最小 / 极值最大” is one header cell holding a bound direction.
+                        if re.match(r"^(最小|下限|低|min)", note, re.I):
+                            return "min", None, note
+                        if re.match(r"^(最大|上限|高|max)", note, re.I):
+                            return "max", None, note
                     return role, None, note
     return None, None, ""
+
+
+def is_sheet_table(tid):
+    return bool(SHEET_TABLE_RE.fullmatch(tid or ""))
+
+
+def _sheet_grid(sheet):
+    """Spreadsheet rows as a rectangular grid, filling merged ranges like a Word table."""
+    rows = sheet.get("rows") or []
+    ncols = max([sheet.get("ncols") or 0] + [len(row) for row in rows])
+    grid = [[row[c] if c < len(row) else None for c in range(ncols)] for row in rows]
+    for ref in sheet.get("merges") or []:
+        m = re.fullmatch(r"\$?([A-Za-z]+)\$?(\d+):\$?([A-Za-z]+)\$?(\d+)", str(ref))
+        if not m:
+            continue
+        r0, c0, r1, c1 = int(m.group(2)) - 1, col_index(m.group(1)), int(m.group(4)) - 1, col_index(m.group(3))
+        if not (0 <= r0 <= r1 < len(grid) and 0 <= c0 <= c1 < ncols):
+            continue
+        value = grid[r0][c0]
+        if value in (None, ""):
+            continue
+        for r in range(r0, r1 + 1):
+            for c in range(c0, c1 + 1):
+                if grid[r][c] in (None, ""):
+                    grid[r][c] = value
+    return grid
+
+
+def sheet_header_row(grid):
+    """The row that names the parameter, condition, limits and unit columns."""
+    best = None
+    for r in range(min(12, len(grid))):
+        values = [str(v).strip() for v in grid[r] if v is not None and str(v).strip()]
+        if len(values) < 2:
+            continue
+        roles = {role_of([v])[0] for v in values}
+        roles.discard(None)
+        if not roles & {"name", "symbol"} or len(roles & set(HEADER_FIELDS)) < 2:
+            continue
+        score = sum(ROLE_SCORE.get(x, 0) for x in roles)
+        if best is None or score > best[0]:
+            best = (score, r)
+    return best[1] if best else None
+
+
+def sheet_block(sheet, tid):
+    """Expose one worksheet as a table block so the same spec-table planner can read it.
+
+    Only the header row(s) and data rows are published. Form rows above the header stay out of
+    the column paths, and a trailing free-text note is not treated as a parameter row."""
+    grid = _sheet_grid(sheet)
+    hdr = sheet_header_row(grid)
+    if hdr is None:
+        return None
+    ncols = max([sheet.get("ncols") or 0] + [len(row) for row in grid])
+    header_rows = [hdr]
+    name_cols = [c for c in range(ncols) if c < len(grid[hdr]) and role_of([str(grid[hdr][c] or "")])[0] in ("name", "symbol")]
+    last = hdr
+    for r in range(hdr + 1, len(grid)):
+        values = [v for v in grid[r] if v is not None and str(v).strip()]
+        named = any(c < len(grid[r]) and grid[r][c] not in (None, "") for c in name_cols)
+        if len(values) >= 2 or named:
+            last = r
+    if last <= hdr:
+        return None
+    data_rows = []
+    for r in range(hdr + 1, last + 1):
+        values = [v for v in grid[r] if v is not None and str(v).strip()]
+        if len(values) >= 2 or any(c < len(grid[r]) and grid[r][c] not in (None, "") for c in name_cols):
+            data_rows.append(r)
+    if not data_rows:
+        return None
+    cells = []
+    for r in header_rows + data_rows:
+        for c in range(ncols):
+            value = grid[r][c]
+            if value in (None, ""):
+                continue
+            text = str(value)
+            cells.append({"r": r, "c": c, "text": text, "runs": [[text, ""]]})
+    return {"id": tid, "t": "tbl", "cap": sheet.get("name") or tid, "nrows": last + 1, "ncols": ncols,
+            "hdr": hdr + 1, "header_rows": header_rows, "cells": cells,
+            "skip_rows": sorted(set(range(hdr + 1, last + 1)) - set(data_rows))}
+
+
+def source_row_ref(model, tid, row, ncols=None):
+    """A stable source reference for a whole row, on Word tables and worksheets alike."""
+    if is_sheet_table(tid):
+        block = model.by[tid]
+        ncols = ncols or block.get("ncols") or 1
+        return "%s!A%d:%s%d" % (block.get("cap") or tid, row + 1, col_letter(max(0, ncols - 1)), row + 1)
+    return "%s.R%d" % (tid, row)
+
+
+def source_cell_ref(model, tid, row, col):
+    if is_sheet_table(tid):
+        return "%s!%s%d" % (model.by[tid].get("cap") or tid, col_letter(col), row + 1)
+    return "%s.R%d.C%d" % (tid, row, col)
 
 
 def map_columns(src_cols, tgt_cols):
@@ -115,13 +224,14 @@ def header_runs(model, tid, col):
 
 def logical_rows(model, tid):
     """源表数据行（含续表、去表头与表注行），每行为 {c: (text, runs)}，纵向合并向下填充。"""
-    ids = [tid] + [b["id"] for b in model.m["blocks"] if b.get("cont") == tid]
+    ids = [tid] + [b["id"] for b in model.by.values() if b.get("cont") == tid]
     rows = []
     for x in ids:
         t = model.by[x]
         grid, runs, origin = model.table_grid(x)
+        skip_rows = set(t.get("skip_rows") or ())
         for r in range(t.get("hdr", 1), t["nrows"]):
-            if r == t.get("foot_row"):
+            if r == t.get("foot_row") or r in skip_rows:
                 continue
             row = {}
             for c in range(t["ncols"]):
@@ -135,7 +245,7 @@ def logical_rows(model, tid):
 
 
 def footnotes(model, tid):
-    ids = [tid] + [b["id"] for b in model.m["blocks"] if b.get("cont") == tid]
+    ids = [tid] + [b["id"] for b in model.by.values() if b.get("cont") == tid]
     out = {}
     for x in ids:
         for f in model.by[x].get("foot", []) or []:
@@ -143,7 +253,8 @@ def footnotes(model, tid):
                 m = re.match(r"^\s*([a-z])\s*[.:：、)）]?\s*(.+)$", part.strip())
                 if m:
                     out[m.group(1)] = m.group(2).strip()
-    body = [b for b in model.m["blocks"] if not b.get("in") and (b["t"] != "p" or b.get("text","").strip())]
+    body = [b for b in model.m.get("blocks", [])
+            if not b.get("in") and (b["t"] != "p" or b.get("text", "").strip())]
     for i, block in enumerate(body):
         if block["id"] not in ids or i + 1 >= len(body):
             continue

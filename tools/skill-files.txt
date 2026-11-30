@@ -25,13 +25,17 @@ scripts/dilib/common.py
 scripts/dilib/content.py
 scripts/dilib/convert_office.ps1
 scripts/dilib/decisions.py
+scripts/dilib/delivery.py
 scripts/dilib/draft_review.py
 scripts/dilib/engineering.py
 scripts/dilib/handoff_launcher.py
 scripts/dilib/environment.py
 scripts/dilib/evidence.py
 scripts/dilib/export_md.py
+scripts/dilib/export_xlsx.py
 scripts/dilib/finalize.py
+scripts/dilib/filetypes.py
+scripts/dilib/fs.py
 scripts/dilib/identity.py
 scripts/dilib/input_paths.py
 scripts/dilib/job.py
@@ -40,6 +44,7 @@ scripts/dilib/manual_ops.py
 scripts/dilib/merge.py
 scripts/dilib/metafile.py
 scripts/dilib/metafile_to_png.ps1
+scripts/dilib/names.py
 scripts/dilib/numbering.py
 scripts/dilib/office.py
 scripts/dilib/ooxml.py
@@ -58,6 +63,7 @@ scripts/dilib/safe_xml.py
 scripts/dilib/sanitize.py
 scripts/dilib/selfcheck.py
 scripts/dilib/source_queries.py
+scripts/dilib/stage.py
 scripts/dilib/suggestions.py
 scripts/dilib/tablemap.py
 scripts/dilib/target.py
@@ -65,6 +71,7 @@ scripts/dilib/testdata.py
 scripts/dilib/text_patterns.py
 scripts/dilib/textargs.py
 scripts/dilib/verify.py
+scripts/dilib/windows_acl.py
 scripts/dilib/word_converter.py
 scripts/dilib/workflow.py
 scripts/dilib/write_docx.py

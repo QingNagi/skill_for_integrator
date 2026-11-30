@@ -101,6 +101,27 @@ def generate(root):
     (root / "任务.md").write_text(TASK + "\n", encoding="utf-8")
 
 
+def compare_cells(doc, key):
+    """Compare the measured cells of a Word draft against its sealed table."""
+    counts = Counter({k: 0 for k in ("正确填写", "错误填写", "正确留空", "错误留空")})
+    differences = []
+    with ZipFile(doc) as archive:
+        table = ET.fromstring(archive.read("word/document.xml")).find(W + "body").find(W + "tbl")
+        rows = table.findall(W + "tr")[2:]
+        if len(rows) != len(key):
+            raise ValueError("目标表行数发生变化")
+        for r, (row, expected) in enumerate(zip(rows, key), 2):
+            cells = row.findall(W + "tc")
+            if len(cells) != 5 + len(expected):
+                raise ValueError("目标表列数发生变化")
+            for c, (cell, want) in enumerate(zip(cells[5:], expected), 5):
+                got = "".join(t.text or "" for t in cell.iter(W + "t"))
+                counts[("正确" if got == want else "错误") + ("填写" if got else "留空")] += 1
+                if got != want:
+                    differences.append([r, c, got, want])
+    return counts, differences
+
+
 def score(root, outputs):
     data = (root / "expected.json").read_bytes()
     if hashlib.sha256(data).hexdigest() != (root / "expected.sha256").read_text(encoding="ascii").strip():
@@ -111,20 +132,12 @@ def score(root, outputs):
         docs = list((outputs / name / "草稿").glob("*_v1.docx"))
         if len(docs) != 1:
             raise ValueError("需要一份实际草稿：" + name)
-        with ZipFile(docs[0]) as archive:
-            table = ET.fromstring(archive.read("word/document.xml")).find(W + "body").find(W + "tbl")
-            rows = table.findall(W + "tr")[2:]
-            if len(rows) != len(key):
-                raise ValueError("目标表行数发生变化：" + name)
-            for r, (row, expected) in enumerate(zip(rows, key), 2):
-                cells = row.findall(W + "tc")
-                if len(cells) != 5 + len(expected):
-                    raise ValueError("目标表列数发生变化：" + name)
-                for c, (cell, want) in enumerate(zip(cells[5:], expected), 5):
-                    got = "".join(t.text or "" for t in cell.iter(W + "t"))
-                    counts[("正确" if got == want else "错误") + ("填写" if got else "留空")] += 1
-                    if got != want:
-                        differences.append([name, r, c, got, want])
+        try:
+            case_counts, case_differences = compare_cells(docs[0], key)
+        except ValueError as exc:
+            raise ValueError(f"{exc}：{name}") from exc
+        counts.update(case_counts)
+        differences.extend([name, *difference] for difference in case_differences)
     print(json.dumps({"counts": counts, "differences": differences}, ensure_ascii=False))
     return bool(differences)
 

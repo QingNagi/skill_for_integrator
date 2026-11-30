@@ -2,11 +2,15 @@
 
 把规范、任务书或测试数据填入已有的 Word 模板，交付带来源批注的草稿、来源快照和审核报告。审核人确认后才生成终稿。旧名为 `doc-integrator`。
 
+第一次交给内网 Agent 使用，可照手册配置一个附件，用随包的 DEMO4100 来件出稿，再按样品号核对四个读数和两个留空格。[使用手册与产物说明](tools/offline/guide.md) · [五份演示来件](tools/offline/examples/demo4100)
+
 ## 内网首次使用
 
 Windows x64、Linux x86_64 和 Linux aarch64 各有独立的运行时套装，均使用同一份技能指令。离线套装包括 Python、PDF 后端和中英文 OCR；旧版 Word/Excel 文档转换与 PDF 导出使用目标机已有的办公软件。
 
-**1.4.2 的完整套装供本地验收，公开仓库交付源码。** [版本记录](CHANGELOG.md) · [内网使用手册](tools/offline/README.md) · [1.4.1 验收记录](qa/reports/1.4.1.md)
+**本机或内网项目可用一份 1.4.6 平台完整包配置技能并离线验收。** 公开仓库交付源码，组织正式部署使用分别核验的技能包和平台运行时。[版本记录](CHANGELOG.md) · [内网使用手册](tools/offline/README.md) · [1.4.1 验收记录](qa/reports/1.4.1.md)
+
+若直接交给内网 Agent，请传对应平台的完整 ZIP 或 tar.gz 并说“请在当前项目离线配置这个技能，并报告验收结果”。包内的 `SKILL.md` 和 `README.md` 会引导 Agent 选择当前宿主的发现目录、运行随包入口并验证环境。仅传一张 Markdown 缺少执行程序。已有 Python 3.10+、只需 DOCX/XLSX 和文本时，可单独传源码 ZIP。[单附件操作步骤](tools/offline/README.md#收到一个技能附件时)
 
 ## 源码安装与调用
 
@@ -37,7 +41,7 @@ Windows x64、Linux x86_64 和 Linux aarch64 各有独立的运行时套装，�
 
 ## 审核与定稿
 
-1. 默认输出在发起任务时当前工作目录下的 `整合输出/<任务>/`。在 `草稿/` 打开相应版本的 DOCX，保留旁边的 `源文件快照/`，以便从批注跳回对应章节、表格或样品数据。使用新的 Word/WPS/LibreOffice 环境时，先试点一处批注。打开 `审核报告.md` 查看哪些值已核对、哪些位置未填。
+1. 任务记录在发起任务时当前工作目录下的 `整合输出/<任务>/`；草稿和终稿默认另外交付到模板所在目录（`<模板名>_草稿.docx`、`<模板名>_终稿.docx` 和 `源文件快照/`），默认只交付 DOCX。用户要求 PDF/Markdown/Excel 或与 `.doc` 模板同格式时，`final --format pdf/md/xlsx/original` 只交付这些格式，任务目录保留 DOCX 主稿。在交付草稿上审核，保留旁边的 `源文件快照/`，以便从批注跳回对应章节、表格或样品数据。使用新的 Word/WPS/LibreOffice 环境时，先试点一处批注。打开任务目录的 `审核报告.md` 查看哪些值已核对、哪些位置未填。
 2. 查看带 ⚠ 的批注。模板里的旧值、本批未核的来源、仅按标题匹配的章节和未读取页都值得复核。0/1 通过标志不能代替实测值。若数据文件缺少型号或批号，或两个文件的样品编号完全不对应，请核对文件或明确对应关系。按推荐出草稿后，定稿前仍须正式回答遗留问题。
 3. 可以直接修改草稿，也可以加批注意见。保存并关闭后告诉助手“按批注修改”或“确认定稿”。重新生成时会尝试带入上一版的直接修改和批注。可定位的冲突保留人工修改，并在批注内给出新规划值。旧版保留，无法合并的内容需对照核实。
 4. 来源核对及样品对应等关键决定须通过 `--user-quote` 保存审核人原话，记录在任务的 `decisions.jsonl`。终稿默认在 `终稿/`，移除助手来源批注。模板批注和审核人批注分别由你选择保留或删除。终稿支持 DOCX，可另要求 DOC、PDF、Markdown；请以脚本列出的实际生成路径为准。草稿和审核报告仍保留。
@@ -59,7 +63,7 @@ Windows x64、Linux x86_64 和 Linux aarch64 各有独立的运行时套装，�
 | source ZIP | 可独立安装的技能，不含 wheel 或解释器 | 用于技能本体复核 |
 | 精简依赖 ZIP | 两个纯 Python wheel、固定版本、哈希与许可证 | 与技能 ZIP 搭配；已有 Python 3.10+，仅需 PDF 文本层 |
 | 平台运行时 | 此架构的 Python、PDF 原生库、中文和英文 OCR、校验清单与许可 | 与同一构建的技能 ZIP 配套，安装在用户数据目录 |
-| 完整离线套装 | 技能、对应架构 Python、PDF 原生组件、中英文 OCR 模型及许可证 | 本地验收；项目许可与发布审批待定 |
+| 完整离线套装 | 技能、对应架构 Python、PDF 原生组件、中英文 OCR 模型及许可证 | 本机或内网项目配置与验收。项目许可与发布审批待定 |
 
 以下命令从仓库根目录运行，输出到仓库外的 `../release/`。依赖下载仅在构建机进行。校验、构建阶段可以从 `--vendor-dir` 或 `--from-dir` 指定的本地目录取原件。
 
@@ -79,9 +83,9 @@ python tools/build_linux_agent_kit.py --arch all --fetch-inputs --from-dir ../bu
 python tools/build_linux_agent_kit.py --arch all --runtime-only --from-dir ../build-inputs --out ../release
 ```
 
-以上是 Windows 构建机的三平台交叉编译示例。正式安装使用交付目录中的 install.ps1 或 install.sh，在选定项目配置宿主入口和用户数据目录内的运行时。完整套装用于本地验收。已备齐原件、Tesseract 和 wheel 后，可离线执行 `python -B tools/build_offline_bundle.py --platform release --tag 1.4.2 --from-dir ../build-inputs --out ../release`，一次生成八件、Windows 与 Linux 安装入口、共用安装程序及摘要清单。[构建输入、原件摘要与工具链](traced-template-fill/vendor/README.md)
+以上是 Windows 构建机的三平台交叉编译示例。正式安装使用交付目录中的 install.ps1 或 install.sh，在选定项目配置宿主入口和用户数据目录内的运行时。已备齐原件、Tesseract 和 wheel 后，可离线执行 `python -B tools/build_offline_bundle.py --platform release --tag 1.4.6 --from-dir ../build-inputs --out ../release`，一次生成八件、Windows 与 Linux 安装入口、共用安装程序及摘要清单。[构建输入、原件摘要与工具链](traced-template-fill/vendor/README.md)
 
-同一份 Markdown 手册随完整包交付。对独立技能 ZIP 运行官方 Tier 1。依赖和运行时另外核对原件、许可、SBOM、漏洞记录及解包后的病毒扫描。完整套装供本地验收。SHA-256 用于核对收到的字节；部署方通过可信渠道取得摘要或签名后再核验。[第三方组件和许可](traced-template-fill/THIRD_PARTY_NOTICES.md) · [评审入口与证据](qa/README.md)
+同一份 Markdown 手册随完整包交付。对独立技能 ZIP 运行官方 Tier 1。依赖和运行时另外核对原件、许可、SBOM、漏洞记录及解包后的病毒扫描。部署方可通过可信渠道取得摘要或签名，用 SHA-256 核对收到的字节。[第三方组件和许可](traced-template-fill/THIRD_PARTY_NOTICES.md) · [评审入口与证据](qa/README.md)
 
 ## 数据流
 

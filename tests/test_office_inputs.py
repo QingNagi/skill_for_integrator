@@ -87,12 +87,16 @@ class OfficeInputs(unittest.TestCase):
     def test_validated_excel_source_stays_read_only_until_com_finishes(self):
         src, dst = self.root / "unchanged.xlsx", self.root / "out.pdf"
         fx.make_xlsx(src)
-        def check(*args):
+        def check(_progid, _kind, pairs):
+            staged, _, _ = pairs[0]
+            self.assertNotEqual(src, staged)
             with self.assertRaises(PermissionError):
-                with src.open("r+b"):
+                with staged.open("r+b"):
                     pass
             return {}
-        with patch.object(office, "_engines", return_value=[("com", "Excel.Application")]), patch.object(office, "_com_batch", side_effect=check):
+        with patch.dict(office.os.environ, DI_OFFICE_STAGE="always"), \
+                patch.object(office, "_engines", return_value=[("com", "Excel.Application")]), \
+                patch.object(office, "_com_batch", side_effect=check):
             office.convert_many([(src, dst, "pdf")])
         with src.open("r+b"):
             pass

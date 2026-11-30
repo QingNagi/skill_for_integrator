@@ -22,6 +22,7 @@ from .ooxml import (Package, W, W_P, W_PPR, W_R, W_RPR, W_T, W_TBL, W_TC, W_TR, 
 
 # Symbol and Wingdings reuse the same private-use codepoints for different glyphs.
 from .metafile import _SYMBOL
+from . import fs
 
 _WINGDINGS = {0x6C: "●", 0x6E: "■", 0x71: "❑", 0x75: "◆", 0x76: "❖",
               0xA7: "▪", 0xD8: "➢", 0xFC: "✓", 0xFD: "☒", 0xFE: "☑"}
@@ -398,9 +399,9 @@ class DocxReader:
                 from .metafile import metafile_text
                 info["text"] = metafile_text(self.pkg.parts[part], info["ext"])
         if kind != "chart" and self.media_dir:
-            os.makedirs(self.media_dir, exist_ok=True)
+            fs.makedirs(self.media_dir, exist_ok=True)
             fn = os.path.join(self.media_dir, "%s.%s" % (iid, info["ext"]))
-            with open(fn, "wb") as f:
+            with fs.open(fn, "wb") as f:
                 f.write(self.pkg.parts[part])
             info["file"] = fn
         self.images[part] = info

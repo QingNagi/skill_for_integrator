@@ -5,10 +5,11 @@ import stat
 from pathlib import Path
 
 from .common import DIError, out
+from . import fs
 
 
 def physical(path):
-    info = path.lstat()
+    info = fs.lstat(path)
     if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
         raise DIError("缓存路径中存在链接，请检查该路径：%s" % path)
     return info
@@ -30,10 +31,10 @@ def cmd_clean(args):
         if not os.path.lexists(directory):
             continue
         physical(directory)
-        for item in directory.iterdir():
+        for item in fs.iterdir(directory):
             mode = physical(item).st_mode
             if name == "media" and stat.S_ISDIR(mode) and re.fullmatch(key, item.name):
-                for parent, dirs, members in os.walk(item):
+                for parent, dirs, members in fs.walk(item):
                     for child in dirs:
                         physical(Path(parent) / child)
                     for child in members:
@@ -45,10 +46,10 @@ def cmd_clean(args):
                         (name == "ocr" and re.fullmatch(r"[0-9a-f]{64}\.json", item.name)) or
                         (name == "conv" and re.fullmatch(r".+_[0-9a-f]{10}\.(?:docx|xlsx)", item.name))):
                     files.append(item)
-    size = sum(file.stat().st_size for file in files)
+    size = sum(fs.stat(file).st_size for file in files)
     if args.apply:
         for file in files:
-            file.unlink()
+            fs.unlink(file)
         out("已清理 %d 个缓存文件，共 %d 字节。目录：%s" % (len(files), size, cache))
     else:
         out("可以清理 %d 个缓存文件，共 %d 字节。目录：%s。确认后加 --apply。" % (len(files), size, cache))

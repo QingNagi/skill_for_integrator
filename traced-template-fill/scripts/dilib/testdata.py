@@ -24,6 +24,7 @@ from pathlib import Path
 from .engineering import extract_symbol, norm_sym, token_variants, unit_key
 from .common import DIError, norm_text, numeric_text
 from .read_other import col_index, col_letter, measurement_value
+from . import fs
 
 DEFAULT_RULES = {
     "header_row": None, "label_col": None,
@@ -32,7 +33,7 @@ DEFAULT_RULES = {
     "pass_text": "合格", "fail_text": "不合格",
     "decimals": 2, "min_sig": 3, "precision": "source", "symbol_formats": {},
 }
-with (Path(__file__).resolve().parents[2] / "config" / "rules" / "test-data.json").open(encoding="utf-8") as stream:
+with fs.open(fs.resolve(Path(__file__)).parents[2] / "config" / "rules" / "test-data.json", encoding="utf-8") as stream:
     DEFAULT_RULES.update(json.load(stream))
 
 
@@ -40,7 +41,7 @@ def load_rules(path):
     if not path:
         return {}
     try:
-        with open(path, encoding="utf-8-sig") as stream:
+        with fs.open(path, encoding="utf-8-sig") as stream:
             rules = json.load(stream)
     except (ValueError, OSError) as exc:
         raise DIError("无法读取测试规则 %s：%s" % (path, exc)) from exc
@@ -59,9 +60,11 @@ def validate_rules(rules):
                 raise DIError("测试规则 %s 正则无效：%s" % (key, exc)) from exc
             valid = (key != "cond_pattern" or not value or rx.groups == 1) and (
                 key != "token_separator" or (not rx.groups and not rx.search("")))
+        elif key == "condition_headers":
+            valid = isinstance(value, list) and all(isinstance(s, str) and norm_text(s) for s in value)
         elif key in ("preferred_conditions", "delta_prefixes"):
             valid = isinstance(value, list) and all(isinstance(s, str) and s for s in value)
-        elif key in ("decimals", "min_sig"):
+        elif key in ("decimals", "min_sig", "source_extra_decimals"):
             valid = (type(value) is int and 0 <= value <= 28) or (key == "decimals" and value == "limit")
         elif key in ("segment_order", "condition_names"):
             valid = isinstance(value, dict) and all(isinstance(k, str) and k and isinstance(v, list) and v and
@@ -79,7 +82,8 @@ def validate_rules(rules):
             valid = isinstance(value, str)
         elif key == "symbol_formats":
             valid = isinstance(value, dict) and all(
-                symbol and isinstance(fmt, dict) and set(fmt) <= {"decimals", "min_sig", "precision", "rounding", "comparison"}
+                symbol and isinstance(fmt, dict) and set(fmt) <= {"decimals", "min_sig", "precision", "rounding", "comparison",
+                                                                  "source_extra_decimals"}
                 for symbol, fmt in value.items())
             if valid:
                 for fmt in value.values():
@@ -153,11 +157,12 @@ def detect_layout(sheet, rules):
                 best, bc = n, c
         lc = bc
     meta = {}
+    condition_headers = [norm_text(name) for name in rules.get("condition_headers", DEFAULT_RULES["condition_headers"])]
     for c, v in enumerate(header):
         if c in sample_cols or c == lc or v is None:
             continue
         k = norm_text(str(v))
-        for key, words in (("unit", ("单位", "unit", "units")), ("condition", ("测试条件", "条件", "condition")), ("min", ("min", "lsl", "下限", "最小", "lolimit", "lowlimit")),
+        for key, words in (("unit", ("单位", "unit", "units")), ("condition", condition_headers), ("min", ("min", "lsl", "下限", "最小", "lolimit", "lowlimit")),
                            ("max", ("max", "usl", "上限", "最大", "hilimit", "highlimit"))):
             if any(k == w_ or k.startswith(w_) for w_ in words):
                 meta[c] = key
@@ -295,12 +300,22 @@ def display_measurement(value, rules, lo, hi, *, preserve_limit=True):
     """Keep a source value on its original side of each inclusive specification limit."""
     mode = rules.get("precision", "source")
     decimals = rules.get("decimals", 2)
+    limit_places = max((max(0, -v.as_tuple().exponent) for v in (lo, hi) if v is not None), default=None)
     if decimals == "limit":
-        decimals = max((max(0, -v.as_tuple().exponent) for v in (lo, hi) if v is not None), default=2)
+        decimals = limit_places if limit_places is not None else 2
+    base_decimals = decimals
     if value:
         decimals = max(decimals, rules.get("min_sig", 3) - 1 - value.adjusted())
     source_scale = -value.as_tuple().exponent
-    if mode == "source" and source_scale > 0 and value.as_tuple().digits[-1] == 0:
+    # Instrument exports often carry six or more decimals while the record and its limits use
+    # two or three. Keep a couple of extra source places only when the source actually wrote
+    # them (trailing zeros), and trim the rest. Values that would cross a limit keep full
+    # precision below, so this display choice cannot turn a failure into a pass.
+    extra = int(rules.get("source_extra_decimals", 2))
+    cap = base_decimals + max(0, extra) if limit_places is not None else max(decimals, source_scale)
+    if mode == "source" and source_scale > cap:
+        mode = "trim"
+    elif mode == "source" and source_scale > 0 and value.as_tuple().digits[-1] == 0:
         decimals = max(decimals, source_scale)
     if abs(value.adjusted()) > 308 or decimals > 308:
         return str(value)
@@ -308,7 +323,8 @@ def display_measurement(value, rules, lo, hi, *, preserve_limit=True):
         context.rounding = ROUND_HALF_UP if rules.get("rounding") == "half_up" else ROUND_HALF_EVEN
         rounded = format(value, ".%df" % decimals)
     shown = Decimal(rounded)
-    if preserve_limit and (lo is not None and (shown < lo) != (value < lo)
+    boundary = (lo is not None and value == lo) or (hi is not None and value == hi)
+    if preserve_limit and (boundary or lo is not None and (shown < lo) != (value < lo)
             or hi is not None and (shown > hi) != (value > hi)):
         rounded = format(value, "f")
     if mode == "trim" or (mode == "source" and (source_scale <= 0 or value.as_tuple().digits[-1] != 0)):
@@ -453,6 +469,7 @@ def build(parsed, targets, rules, aliases, answers):
     tested_syms = {norm_sym(t["sym"]): t["sym"] for t in targets if t.get("sym") and not t.get("not_tested")}
     # ---- 条件后缀
     conds = {}
+    spellings = {}
     for b in parsed["blocks"]:
         m = cpat.search(b["label"]) if cpat else None
         b["cond"] = m.group(1) if m else None
@@ -468,16 +485,27 @@ def build(parsed, targets, rules, aliases, answers):
                     and norm_sym(b["label"]) not in syms and norm_sym(b["label"]) not in aliases):
                 b["base"], b["cond"] = base, "Vnorm"
         if b["cond"]:
-            conds[b["cond"]] = conds.get(b["cond"], 0) + 1
+            spelling = spellings.setdefault(b["cond"].casefold(), b["cond"])
+            conds[spelling] = conds.get(spelling, 0) + 1
     keep = rules.get("cond_keep")
     if isinstance(keep, str) and keep not in ("ask", "all"):
         keep = [keep]
+        rules["cond_keep"] = keep
+    if len(conds) == 1 and keep == "ask":
+        # One suffix kind is not a choice between conditions. Adopt it only when no block
+        # declares a different condition in its own condition column.
+        only = next(iter(conds))
+        if all(b["declared_voltage"] <= {only.casefold()} for b in parsed["blocks"]):
+            keep = [only]
+            rules["cond_keep"] = keep
     if conds and keep == "ask":
         names = sorted(conds)
         mid = next((c for pref in rules["preferred_conditions"] for c in names if c.lower() == pref.lower()), names[0])
+        detail = ("测试数据含多个条件后缀（%s）。" % "、".join("%s(%d项)" % (c, conds[c]) for c in names)
+                  if len(names) > 1 else "测试项标签后缀 %s 与工况栏的电压记录不一致。" % names[0])
         questions.append({
             "key": "td:cond", "topic": "测试条件",
-            "question": "测试数据含多个条件后缀（%s）。填写时取哪种条件的结果？" % "、".join("%s(%d项)" % (c, conds[c]) for c in names),
+            "question": detail + "填写时取哪种条件的结果？",
             "options": [{"label": "仅 %s" % mid, "effect": {"rules": {"cond_keep": [mid]}}}] +
                        [{"label": "仅 %s" % c, "effect": {"rules": {"cond_keep": [c]}}} for c in names if c != mid] +
                        [{"label": "全部条件合并取范围", "effect": {"rules": {"cond_keep": "all"}}}],
@@ -683,6 +711,7 @@ def build(parsed, targets, rules, aliases, answers):
                 questions.append(dict(child, conditional_on=parent["key"]))
     # ---- 逐行汇总
     fills, unmatched, verdict = {}, [], {s: "pass" for s in parsed["samples"]}
+    judgment_candidates = []
     unit_map = {t["sym"]: str(t["unit"]).strip() for t in targets if t.get("sym") and t.get("unit")}
     identity = {"units": {}, "conditions": {}}
     needed = {"units": {}, "conditions": {}}
@@ -829,7 +858,13 @@ def build(parsed, targets, rules, aliases, answers):
             if (needs_interpretation or kind == "blank") and text:
                 text, status, pst, msg = "", "unknown", "unknown", "值类型或极性未确认"
             if status in ("pass", "fail") and column_type == "measurement":
-                text, status, pst, msg = "", "unknown", "unknown", "实测列不能写入功能判定"
+                # Text verdicts (PASSED/FAILED) can be written to a measured column only after the
+                # reviewer confirms that convention. Numeric limits stay as readings; a verdict
+                # there would throw away the measured value.
+                if not nums and text:
+                    judgment_candidates.append({"row": t["row"], "sym": symbol, "sample": sid, "value": text})
+                    msg = "实测列不能写入功能判定；可在原记录中保留结论"
+                text, status, pst = "", "unknown", "unknown"
             if nums and text and status not in ("pass", "fail"):
                 rounded = [Decimal(display_measurement(n, format_rules, lo, hi, preserve_limit=False)) for n in nums]
                 def passed(n):
@@ -883,6 +918,8 @@ def build(parsed, targets, rules, aliases, answers):
             row_fill[sid]["label_rows"] = [b.get("label_row", b["rows"][0]+1) for b, _, _ in hits]
             if kind == "limits" and text:
                 row_fill[sid].update(value_kind="limits", sign=sign)
+            if kind == "flags" and text:
+                row_fill[sid]["value_kind"] = "flags"
             if vans.get("mode") == "flags" and text:
                 row_fill[sid]["pass_code"] = vans["pass_code"]
         if bad and not vans and not binary_choice and not threshold_choice:
@@ -933,7 +970,8 @@ def build(parsed, targets, rules, aliases, answers):
             q["parameter_units"] = {s: unit_map.get(s, "") for s in q["parameter_candidates"]}
     dependencies = {key: affected_symbols(key) for key in answers}
     return {"dependencies": dependencies, "program_symbols": sorted(program_symbols), "fills": fills, "questions": questions, "ignored": ignored, "unmatched": unmatched,
-            "verdict": verdict, "rules": rules, "samples": parsed["samples"], "review": required_review, "condition_gaps": condition_gaps}
+            "verdict": verdict, "rules": rules, "samples": parsed["samples"], "review": required_review, "condition_gaps": condition_gaps,
+            "judgment_candidates": judgment_candidates}
 
 
 def _map_question(base, info, targets, syms_in, tested, confident):

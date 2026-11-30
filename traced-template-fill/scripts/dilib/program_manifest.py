@@ -11,6 +11,7 @@ from .common import DIError, norm_text
 from .ooxml import validate_package_limits
 from .read_other import _read_xlsx
 from .testdata import norm_sym, unit_exponent
+from . import fs
 
 
 LABEL_HEADER = re.compile(r"测试名[（(]([^()（）/\\]+?\.xlsx)\s+([A-Z]+)\s*列标签[）)]", re.I)
@@ -19,8 +20,8 @@ SPAN = re.compile(r"第\s*(\d+)\s*(?:[~～\-–至到]\s*第?\s*(\d+)\s*)?行")
 
 def workbook_rows(path, job):
     try:
-        raw = Path(path).read_bytes()
-        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        raw = fs.read_bytes(Path(path))
+        with fs.zip_open(io.BytesIO(raw)) as archive:
             validate_package_limits(archive)
             book = _read_xlsx(str(path), archive)
     except (OSError, ValueError, IndexError, KeyError, ParseError, zipfile.BadZipFile) as exc:

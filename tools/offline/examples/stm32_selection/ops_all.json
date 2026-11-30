@@ -1,0 +1,1367 @@
+[
+  {
+    "op": "set_text",
+    "cell": "T0.R1.C2",
+    "text": "Arm Cortex-M3；72 MHz"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R1.C2",
+    "text": "【S1】PDF 第1页 Features；第10页 Table 2 CPU frequency",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S1",
+        "ref": "page1"
+      },
+      {
+        "label": "Table 2",
+        "alias": "S1",
+        "ref": "T3.R12"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R1.C3",
+    "text": "Arm Cortex-M4 + FPU；168 MHz"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R1.C3",
+    "text": "【S2】PDF 第1页 Features；第14页 Table 2 Maximum CPU frequency",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S2",
+        "ref": "page1"
+      },
+      {
+        "label": "Table 2",
+        "alias": "S2",
+        "ref": "T4.R13"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R1.C4",
+    "text": "Arm Cortex-M0；48 MHz"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R1.C4",
+    "text": "【S3】PDF 第1页 Features；第10页 Table 2 Max. CPU frequency",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S3",
+        "ref": "page1"
+      },
+      {
+        "label": "Table 2",
+        "alias": "S3",
+        "ref": "T1.R11"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R2.C2",
+    "text": "64 KB Flash / 20 KB SRAM"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R2.C2",
+    "text": "【S1】PDF 第10页 Table 2，STM32F103Cx 的 64 KB 档；SRAM 20 KB",
+    "links": [
+      {
+        "label": "Flash",
+        "alias": "S1",
+        "ref": "T3.R1"
+      },
+      {
+        "label": "SRAM",
+        "alias": "S1",
+        "ref": "T3.R2"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R2.C3",
+    "text": "512 KB Flash / 192 KB 系统 SRAM + 4 KB 备份 SRAM"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R2.C3",
+    "text": "【S2】PDF 第13页 Table 2，STM32F407Vx 的 512 KB 档；系统 192 KB + 备份 4 KB",
+    "links": [
+      {
+        "label": "Flash",
+        "alias": "S2",
+        "ref": "T3.R1"
+      },
+      {
+        "label": "SRAM",
+        "alias": "S2",
+        "ref": "T3.R2"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R2.C4",
+    "text": "16 KB Flash / 4 KB SRAM"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R2.C4",
+    "text": "【S3】PDF 第10页 Table 2，STM32F030F4 列",
+    "links": [
+      {
+        "label": "Flash",
+        "alias": "S3",
+        "ref": "T1.R1"
+      },
+      {
+        "label": "SRAM",
+        "alias": "S3",
+        "ref": "T1.R2"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R3.C2",
+    "text": "LQFP48；48 引脚（C=48，T=LQFP）"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R3.C2",
+    "text": "【S1】PDF 第10页 Table 2；第107页订货信息：C=48 引脚，T=LQFP",
+    "links": [
+      {
+        "label": "封装表",
+        "alias": "S1",
+        "ref": "T3.R15"
+      },
+      {
+        "label": "订货信息",
+        "alias": "S1",
+        "ref": "H118"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R3.C3",
+    "text": "LQFP100；100 引脚（Vx）"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R3.C3",
+    "text": "【S2】PDF 第14页 Table 2，STM32F407Vx 对应 LQFP100",
+    "links": [
+      {
+        "label": "封装表",
+        "alias": "S2",
+        "ref": "T4.R17"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R3.C4",
+    "text": "TSSOP20；20 引脚（F=20，P=TSSOP）"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R3.C4",
+    "text": "【S3】PDF 第10页 Table 2；第88页订货信息：F=20 引脚，P=TSSOP",
+    "links": [
+      {
+        "label": "封装表",
+        "alias": "S3",
+        "ref": "T1.R14"
+      },
+      {
+        "label": "订货信息",
+        "alias": "S3",
+        "ref": "H132"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R4.C2",
+    "text": "37 GPIO"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R4.C2",
+    "text": "【S1】PDF 第10页 Table 2，STM32F103Cx 列",
+    "links": [
+      {
+        "label": "GPIO 行",
+        "alias": "S1",
+        "ref": "T3.R10"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R4.C3",
+    "text": "82 GPIO"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R4.C3",
+    "text": "【S2】PDF 第14页 Table 2，STM32F407Vx 列",
+    "links": [
+      {
+        "label": "GPIO 行",
+        "alias": "S2",
+        "ref": "T4.R9"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R4.C4",
+    "text": "15 GPIO"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R4.C4",
+    "text": "【S3】PDF 第10页 Table 2，STM32F030F4 列",
+    "links": [
+      {
+        "label": "GPIO 行",
+        "alias": "S3",
+        "ref": "T1.R10"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R5.C2",
+    "text": "3 个通用 16 位 + 1 个高级控制定时器；另有 SysTick"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R5.C2",
+    "text": "【S1】PDF 第1页 Seven timers；第10页 Table 2",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S1",
+        "ref": "page1"
+      },
+      {
+        "label": "定时器表",
+        "alias": "S1",
+        "ref": "T3.R3"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R5.C3",
+    "text": "10 个通用 + 2 个高级 + 2 个基本定时器；另有 SysTick"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R5.C3",
+    "text": "【S2】PDF 第13页 Table 2：通用/高级/基本定时器数量",
+    "links": [
+      {
+        "label": "定时器表",
+        "alias": "S2",
+        "ref": "T3.R6"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R5.C4",
+    "text": "4 个通用 16 位 + 1 个高级控制；无基本定时器；另有 SysTick"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R5.C4",
+    "text": "【S3】PDF 第10页 Table 2，F4 列及脚注：TIM15 不存在",
+    "links": [
+      {
+        "label": "定时器表",
+        "alias": "S3",
+        "ref": "T1.R3"
+      },
+      {
+        "label": "脚注",
+        "alias": "S3",
+        "ref": "P202"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R6.C2",
+    "text": "7 通道 DMA；独立 + 窗口看门狗；RTC"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R6.C2",
+    "text": "【S1】PDF 第1页 DMA、watchdog 与 RTC/32 kHz 描述",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S1",
+        "ref": "page1"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R6.C3",
+    "text": "16 流 DMA；IWDG + WWDG；RTC"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R6.C3",
+    "text": "【S2】PDF 第1页 General-purpose DMA；第13页 Table 2 IWDG/WWDG/RTC",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S2",
+        "ref": "page1"
+      },
+      {
+        "label": "Table 2",
+        "alias": "S2",
+        "ref": "T3.R9"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R6.C4",
+    "text": "5 通道 DMA；独立 + 系统看门狗；RTC"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R6.C4",
+    "text": "【S3】PDF 第1页 DMA、watchdog 与 RTC 描述",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S3",
+        "ref": "page1"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R7.C2",
+    "text": "SWD + JTAG"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R7.C2",
+    "text": "【S1】PDF 第1页 Debug mode",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S1",
+        "ref": "page1"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R7.C3",
+    "text": "SWD + JTAG + Cortex-M4 ETM"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R7.C3",
+    "text": "【S2】PDF 第1页 Debug mode",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S2",
+        "ref": "page1"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R7.C4",
+    "text": "SWD"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R7.C4",
+    "text": "【S3】PDF 第1页 Serial wire debug",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S3",
+        "ref": "page1"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R8.C2",
+    "text": "2 × 12 位 ADC；10 通道（Cx）"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R8.C2",
+    "text": "【S1】PDF 第10页 Table 2，Cx 列为 2 个 ADC、10 通道",
+    "links": [
+      {
+        "label": "ADC 表",
+        "alias": "S1",
+        "ref": "T3.R11"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R8.C3",
+    "text": "3 × 12 位 ADC；16 通道（Vx）"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R8.C3",
+    "text": "【S2】PDF 第14页 Table 2，Vx 列为 3 个 ADC、16 通道",
+    "links": [
+      {
+        "label": "ADC 表",
+        "alias": "S2",
+        "ref": "T4.R10"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R8.C4",
+    "text": "1 × 12 位 ADC；9 外部 + 2 内部通道"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R8.C4",
+    "text": "【S3】PDF 第10页 Table 2，F4 列为 9 外部 + 2 内部通道",
+    "links": [
+      {
+        "label": "ADC 表",
+        "alias": "S3",
+        "ref": "T1.R9"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R9.C2",
+    "text": "1 µs（原文为转换时间）"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R9.C2",
+    "text": "【S1】PDF 第1页：2×12-bit、1 µs A/D converters",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S1",
+        "ref": "page1"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R9.C3",
+    "text": "2.4 MSPS；三重交错模式 7.2 MSPS"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R9.C3",
+    "text": "【S2】PDF 第1页：3×12-bit、2.4 MSPS；triple interleaved 7.2 MSPS",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S2",
+        "ref": "page1"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R9.C4",
+    "text": "1.0 µs（原文为转换时间）"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R9.C4",
+    "text": "【S3】PDF 第1页：one 12-bit、1.0 µs ADC",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S3",
+        "ref": "page1"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R10.C2",
+    "text": "温度传感器；比较器/DAC：已核对页未列出"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R10.C2",
+    "text": "【S1】PDF 第1页 ADC 项明确列出 Temperature sensor；未列出不等于所有资料证明不存在",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S1",
+        "ref": "page1"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R10.C3",
+    "text": "2 × 12 位 DAC；温度传感器；比较器未列出"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R10.C3",
+    "text": "【S2】PDF 第1页明确列出 2×12-bit D/A converters；第18页框图含温度传感器",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S2",
+        "ref": "page1"
+      },
+      {
+        "label": "框图",
+        "alias": "S2",
+        "ref": "H49"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R10.C4",
+    "text": "温度传感器（ADC_IN16）；比较器/DAC：已核对页未列出"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R10.C4",
+    "text": "【S3】PDF 第17页 3.10.1：温度传感器内部连接 ADC_IN16",
+    "links": [
+      {
+        "label": "温度传感器",
+        "alias": "S3",
+        "ref": "H36"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R11.C2",
+    "text": "3 × USART"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R11.C2",
+    "text": "【S1】PDF 第10页 Table 2，Cx 列",
+    "links": [
+      {
+        "label": "USART 表",
+        "alias": "S1",
+        "ref": "T3.R7"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R11.C3",
+    "text": "4 × USART + 2 × UART"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R11.C3",
+    "text": "【S2】PDF 第14页 Table 2",
+    "links": [
+      {
+        "label": "USART/UART 表",
+        "alias": "S2",
+        "ref": "T4.R3"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R11.C4",
+    "text": "1 × USART（USART2～USART6 不存在）"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R11.C4",
+    "text": "【S3】PDF 第10页 Table 2 及脚注 5",
+    "links": [
+      {
+        "label": "USART 表",
+        "alias": "S3",
+        "ref": "T1.R8"
+      },
+      {
+        "label": "脚注",
+        "alias": "S3",
+        "ref": "P206"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R12.C2",
+    "text": "2 × SPI / 2 × I2C"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R12.C2",
+    "text": "【S1】PDF 第10页 Table 2，Cx 列",
+    "links": [
+      {
+        "label": "SPI",
+        "alias": "S1",
+        "ref": "T3.R5"
+      },
+      {
+        "label": "I2C",
+        "alias": "S1",
+        "ref": "T3.R6"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R12.C3",
+    "text": "3 × SPI（其中 2 个可复用 I2S）/ 3 × I2C"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R12.C3",
+    "text": "【S2】PDF 第14页 Table 2 及 SPI/I2S 脚注",
+    "links": [
+      {
+        "label": "SPI/I2S",
+        "alias": "S2",
+        "ref": "T4.R1"
+      },
+      {
+        "label": "I2C",
+        "alias": "S2",
+        "ref": "T4.R2"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R12.C4",
+    "text": "1 × SPI / 1 × I2C"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R12.C4",
+    "text": "【S3】PDF 第10页 Table 2 及脚注 3、4",
+    "links": [
+      {
+        "label": "SPI",
+        "alias": "S3",
+        "ref": "T1.R6"
+      },
+      {
+        "label": "I2C",
+        "alias": "S3",
+        "ref": "T1.R7"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R13.C2",
+    "text": "1 × CAN 2.0B；1 × USB 2.0 FS；以太网未列出"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R13.C2",
+    "text": "【S1】PDF 第1页 Advanced connectivity/communication interfaces 与第10页 Table 2",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S1",
+        "ref": "page1"
+      },
+      {
+        "label": "Table 2",
+        "alias": "S1",
+        "ref": "T3.R8"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R13.C3",
+    "text": "2 × CAN 2.0B；USB OTG FS/HS；10/100 Ethernet MAC（MII/RMII，需外部 PHY）"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R13.C3",
+    "text": "【S2】PDF 第1页 Advanced connectivity；第13～14页 Table 2。Ethernet 为 MAC，MII/RMII 需外部 PHY",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S2",
+        "ref": "page1"
+      },
+      {
+        "label": "Ethernet",
+        "alias": "S2",
+        "ref": "T3.R5"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R13.C4",
+    "text": "具体型号表未列 CAN / USB / 以太网"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R13.C4",
+    "text": "【S3】PDF 第10页具体型号表仅列 SPI/I2C/USART；未列出按未找到处理，不写成数值 0",
+    "links": [
+      {
+        "label": "Table 2",
+        "alias": "S3",
+        "ref": "T1"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R14.C2",
+    "text": "2.0～3.6 V"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R14.C2",
+    "text": "【S1】PDF 第10页 Table 2 Operating voltage",
+    "links": [
+      {
+        "label": "供电表",
+        "alias": "S1",
+        "ref": "T3.R13"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R14.C3",
+    "text": "1.8～3.6 V；特定外部监控与 0～70 °C 条件下可降至 1.7 V"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R14.C3",
+    "text": "【S2】PDF 第14页 Table 2 及脚注 3；1.7 V 有附加条件，不能当作通用推荐值",
+    "links": [
+      {
+        "label": "供电表",
+        "alias": "S2",
+        "ref": "T4.R14"
+      },
+      {
+        "label": "脚注",
+        "alias": "S2",
+        "ref": "P332"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R14.C4",
+    "text": "2.4～3.6 V"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R14.C4",
+    "text": "【S3】PDF 第10页 Table 2 Operating voltage",
+    "links": [
+      {
+        "label": "供电表",
+        "alias": "S3",
+        "ref": "T1.R12"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R15.C2",
+    "text": "-40～+85 °C（订货代码 6）；结温范围见系列表"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R15.C2",
+    "text": "【S1】PDF 第107页订货信息：6=-40～85 °C；第10页 Table 2 列系列结温范围",
+    "links": [
+      {
+        "label": "订货信息",
+        "alias": "S1",
+        "ref": "H118"
+      },
+      {
+        "label": "温度表",
+        "alias": "S1",
+        "ref": "T3.R14"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R15.C3",
+    "text": "-40～+85 °C / -40～+105 °C（系列表；具体订货温度代码需复核）"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R15.C3",
+    "text": "【S2】PDF 第14页 Table 2 为系列温度范围；具体订货代码仍需在订货信息中复核",
+    "links": [
+      {
+        "label": "温度表",
+        "alias": "S2",
+        "ref": "T4.R15"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R15.C4",
+    "text": "-40～+85 °C（订货代码 6）；结温 -40～+105 °C"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R15.C4",
+    "text": "【S3】PDF 第88页订货信息：6=-40～85 °C；第10页 Table 2 列结温范围",
+    "links": [
+      {
+        "label": "订货信息",
+        "alias": "S3",
+        "ref": "H132"
+      },
+      {
+        "label": "温度表",
+        "alias": "S3",
+        "ref": "T1.R13"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R16.C2",
+    "text": "Sleep / Stop / Standby"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R16.C2",
+    "text": "【S1】PDF 第1页 Low-power",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S1",
+        "ref": "page1"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R16.C3",
+    "text": "Sleep / Stop / Standby"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R16.C3",
+    "text": "【S2】PDF 第1页 Low power",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S2",
+        "ref": "page1"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R16.C4",
+    "text": "Sleep / Stop / Standby"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R16.C4",
+    "text": "【S3】PDF 第1页 Reset and power management",
+    "links": [
+      {
+        "label": "第1页",
+        "alias": "S3",
+        "ref": "page1"
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R17.C2",
+    "text": "价格、库存、交期、实测功耗、EMC、软件兼容性：需另行确认"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R17.C2",
+    "text": "【S1】这些项目不作为器件事实填值；须由采购、硬件和软件负责人补充证据",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R17.C3",
+    "text": "价格、库存、交期、实测功耗、EMC、软件兼容性：需另行确认"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R17.C3",
+    "text": "【S2】这些项目不作为器件事实填值；须由采购、硬件和软件负责人补充证据",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R17.C4",
+    "text": "价格、库存、交期、实测功耗、EMC、软件兼容性：需另行确认"
+  },
+  {
+    "op": "comment",
+    "anchor": "T0.R17.C4",
+    "text": "【S3】这些项目不作为器件事实填值；须由采购、硬件和软件负责人补充证据",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R1.C2",
+    "text": "2.71"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R1.C2",
+    "text": "【评分口径】运算性能 = 1 + 4 × 最高主频 / 168；72、168、48 MHz 分别来自 S1/S2/S3 的具体型号表。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R1.C3",
+    "text": "5.00"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R1.C3",
+    "text": "【评分口径】运算性能 = 1 + 4 × 最高主频 / 168；72、168、48 MHz 分别来自 S1/S2/S3 的具体型号表。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R1.C4",
+    "text": "2.14"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R1.C4",
+    "text": "【评分口径】运算性能 = 1 + 4 × 最高主频 / 168；72、168、48 MHz 分别来自 S1/S2/S3 的具体型号表。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R2.C2",
+    "text": "1.45"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R2.C2",
+    "text": "【评分口径】存储 = 1 + 4 × [0.5 × Flash/512 + 0.5 × SRAM/196]；F407 SRAM 按 192+4=196 KB，其余为 20 KB、4 KB。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R2.C3",
+    "text": "5.00"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R2.C3",
+    "text": "【评分口径】存储 = 1 + 4 × [0.5 × Flash/512 + 0.5 × SRAM/196]；F407 SRAM 按 192+4=196 KB，其余为 20 KB、4 KB。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R2.C4",
+    "text": "1.10"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R2.C4",
+    "text": "【评分口径】存储 = 1 + 4 × [0.5 × Flash/512 + 0.5 × SRAM/196]；F407 SRAM 按 192+4=196 KB，其余为 20 KB、4 KB。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R3.C2",
+    "text": "4"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R3.C2",
+    "text": "【评分口径】演示规则：同时有 CAN、USB、Ethernet 为 5；有 CAN+USB 而无 Ethernet 为 4；仅 USART/SPI/I2C 为 2。该规则是演示假设，不是数据手册评价。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R3.C3",
+    "text": "5"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R3.C3",
+    "text": "【评分口径】演示规则：同时有 CAN、USB、Ethernet 为 5；有 CAN+USB 而无 Ethernet 为 4；仅 USART/SPI/I2C 为 2。该规则是演示假设，不是数据手册评价。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R3.C4",
+    "text": "2"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R3.C4",
+    "text": "【评分口径】演示规则：同时有 CAN、USB、Ethernet 为 5；有 CAN+USB 而无 Ethernet 为 4；仅 USART/SPI/I2C 为 2。该规则是演示假设，不是数据手册评价。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R4.C2",
+    "text": "3.58"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R4.C2",
+    "text": "【评分口径】ADC = 1 + 4 × [0.5 × 外部通道/16 + 0.5 × ADC 数/3]；分别使用 10/2、16/3、9/1。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R4.C3",
+    "text": "5.00"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R4.C3",
+    "text": "【评分口径】ADC = 1 + 4 × [0.5 × 外部通道/16 + 0.5 × ADC 数/3]；分别使用 10/2、16/3、9/1。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R4.C4",
+    "text": "2.79"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R4.C4",
+    "text": "【评分口径】ADC = 1 + 4 × [0.5 × 外部通道/16 + 0.5 × ADC 数/3]；分别使用 10/2、16/3、9/1。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R5.C2",
+    "text": "4"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R5.C2",
+    "text": "【评分口径】演示应用假设：20 引脚 TSSOP=5，48 引脚 LQFP=4，100 引脚 LQFP=2。仅表示小封装偏好，不代表成本或价格。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R5.C3",
+    "text": "2"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R5.C3",
+    "text": "【评分口径】演示应用假设：20 引脚 TSSOP=5，48 引脚 LQFP=4，100 引脚 LQFP=2。仅表示小封装偏好，不代表成本或价格。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R5.C4",
+    "text": "5"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R5.C4",
+    "text": "【评分口径】演示应用假设：20 引脚 TSSOP=5，48 引脚 LQFP=4，100 引脚 LQFP=2。仅表示小封装偏好，不代表成本或价格。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R6.C2",
+    "text": "待评估"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R6.C2",
+    "text": "【评分口径】价格、供应、实测功耗、EMC、软件兼容性缺少共同依据，本项不评分；总分时剔除该 10% 权重。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R6.C3",
+    "text": "待评估"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R6.C3",
+    "text": "【评分口径】价格、供应、实测功耗、EMC、软件兼容性缺少共同依据，本项不评分；总分时剔除该 10% 权重。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R6.C4",
+    "text": "待评估"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R6.C4",
+    "text": "【评分口径】价格、供应、实测功耗、EMC、软件兼容性缺少共同依据，本项不评分；总分时剔除该 10% 权重。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R7.C2",
+    "text": "3.01 / 5"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R7.C2",
+    "text": "【评分口径】前五个维度加权小计除以 0.90 重新归一化：F103=2.7069/0.90；F407=4.2000/0.90；F030=2.0751/0.90。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R7.C3",
+    "text": "4.67 / 5"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R7.C3",
+    "text": "【评分口径】前五个维度加权小计除以 0.90 重新归一化：F103=2.7069/0.90；F407=4.2000/0.90；F030=2.0751/0.90。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R7.C4",
+    "text": "2.31 / 5"
+  },
+  {
+    "op": "comment",
+    "anchor": "T1.R7.C4",
+    "text": "【评分口径】前五个维度加权小计除以 0.90 重新归一化：F103=2.7069/0.90；F407=4.2000/0.90；F030=2.0751/0.90。",
+    "links": []
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R1.C5",
+    "text": "S1 PDF 第1页 Features；第10页 Table 2 CPU frequency；S2 PDF 第1页 Features；第14页 Table 2 Maximum CPU frequency；S3 PDF 第1页 Features；第10页 Table 2 Max. CPU frequency"
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R2.C5",
+    "text": "S1 PDF 第10页 Table 2，STM32F103Cx 的 64 KB 档；SRAM 20 KB；S2 PDF 第13页 Table 2，STM32F407Vx 的 512 KB 档；系统 192 KB + 备份 4 KB；S3 PDF 第10页 Table 2，STM32F030F4 列"
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R3.C5",
+    "text": "S1 PDF 第10页 Table 2；第107页订货信息：C=48 引脚，T=LQFP；S2 PDF 第14页 Table 2，STM32F407Vx 对应 LQFP100；S3 PDF 第10页 Table 2；第88页订货信息：F=20 引脚，P=TSSOP"
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R4.C5",
+    "text": "S1 PDF 第10页 Table 2，STM32F103Cx 列；S2 PDF 第14页 Table 2，STM32F407Vx 列；S3 PDF 第10页 Table 2，STM32F030F4 列"
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R5.C5",
+    "text": "S1 PDF 第1页 Seven timers；第10页 Table 2；S2 PDF 第13页 Table 2：通用/高级/基本定时器数量；S3 PDF 第10页 Table 2，F4 列及脚注：TIM15 不存在"
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R6.C5",
+    "text": "S1 PDF 第1页 DMA、watchdog 与 RTC/32 kHz 描述；S2 PDF 第1页 General-purpose DMA；第13页 Table 2 IWDG/WWDG/RTC；S3 PDF 第1页 DMA、watchdog 与 RTC 描述"
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R7.C5",
+    "text": "S1 PDF 第1页 Debug mode；S2 PDF 第1页 Debug mode；S3 PDF 第1页 Serial wire debug"
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R8.C5",
+    "text": "S1 PDF 第10页 Table 2，Cx 列为 2 个 ADC、10 通道；S2 PDF 第14页 Table 2，Vx 列为 3 个 ADC、16 通道；S3 PDF 第10页 Table 2，F4 列为 9 外部 + 2 内部通道"
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R9.C5",
+    "text": "S1 PDF 第1页：2×12-bit、1 µs A/D converters；S2 PDF 第1页：3×12-bit、2.4 MSPS；triple interleaved 7.2 MSPS；S3 PDF 第1页：one 12-bit、1.0 µs ADC"
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R10.C5",
+    "text": "S1 PDF 第1页 ADC 项明确列出 Temperature sensor；未列出不等于所有资料证明不存在；S2 PDF 第1页明确列出 2×12-bit D/A converters；第18页框图含温度传感器；S3 PDF 第17页 3.10.1：温度传感器内部连接 ADC_IN16"
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R11.C5",
+    "text": "S1 PDF 第10页 Table 2，Cx 列；S2 PDF 第14页 Table 2；S3 PDF 第10页 Table 2 及脚注 5"
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R12.C5",
+    "text": "S1 PDF 第10页 Table 2，Cx 列；S2 PDF 第14页 Table 2 及 SPI/I2S 脚注；S3 PDF 第10页 Table 2 及脚注 3、4"
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R13.C5",
+    "text": "S1 PDF 第1页 Advanced connectivity/communication interfaces 与第10页 Table 2；S2 PDF 第1页 Advanced connectivity；第13～14页 Table 2。Ethernet 为 MAC，MII/RMII 需外部 PHY；S3 PDF 第10页具体型号表仅列 SPI/I2C/USART；未列出按未找到处理，不写成数值 0"
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R14.C5",
+    "text": "S1 PDF 第10页 Table 2 Operating voltage；S2 PDF 第14页 Table 2 及脚注 3；1.7 V 有附加条件，不能当作通用推荐值；S3 PDF 第10页 Table 2 Operating voltage"
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R15.C5",
+    "text": "S1 PDF 第107页订货信息：6=-40～85 °C；第10页 Table 2 列系列结温范围；S2 PDF 第14页 Table 2 为系列温度范围；具体订货代码仍需在订货信息中复核；S3 PDF 第88页订货信息：6=-40～85 °C；第10页 Table 2 列结温范围"
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R16.C5",
+    "text": "S1 PDF 第1页 Low-power；S2 PDF 第1页 Low power；S3 PDF 第1页 Reset and power management"
+  },
+  {
+    "op": "set_text",
+    "cell": "T0.R17.C5",
+    "text": "价格、库存、交期、实测功耗、EMC、软件兼容性不在三份数据手册中；须由采购、硬件和软件负责人补充证据，不作为器件事实填值。"
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R1.C5",
+    "text": "运算性能 = 1 + 4 × 最高主频 / 168；72、168、48 MHz 分别来自 S1/S2/S3 的具体型号表。"
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R2.C5",
+    "text": "存储 = 1 + 4 × [0.5 × Flash/512 + 0.5 × SRAM/196]；F407 SRAM 按 192+4=196 KB，其余为 20 KB、4 KB。"
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R3.C5",
+    "text": "演示规则：同时有 CAN、USB、Ethernet 为 5；有 CAN+USB 而无 Ethernet 为 4；仅 USART/SPI/I2C 为 2。该规则是演示假设，不是数据手册评价。"
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R4.C5",
+    "text": "ADC = 1 + 4 × [0.5 × 外部通道/16 + 0.5 × ADC 数/3]；分别使用 10/2、16/3、9/1。"
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R5.C5",
+    "text": "演示应用假设：20 引脚 TSSOP=5，48 引脚 LQFP=4，100 引脚 LQFP=2。仅表示小封装偏好，不代表成本或价格。"
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R6.C5",
+    "text": "价格、供应、实测功耗、EMC、软件兼容性缺少共同依据，本项不评分；总分时剔除该 10% 权重。"
+  },
+  {
+    "op": "set_text",
+    "cell": "T1.R7.C5",
+    "text": "前五个维度加权小计除以 0.90 重新归一化：F103=2.7069/0.90；F407=4.2000/0.90；F030=2.0751/0.90。"
+  },
+  {
+    "op": "set_text",
+    "block": "P5",
+    "text": "结论摘要：在本演示假设下，STM32F407VET6 以 4.67/5 的归一化得分成为高性能与丰富接口候选；STM32F103C8T6 以 3.01/5 成为需要 CAN/USB 的基础控制候选；STM32F030F4P6TR 以 2.31/5 成为小封装候选。分数不包含价格、供应与实测功耗。"
+  },
+  {
+    "op": "set_text",
+    "block": "P9",
+    "text": "成本与基础控制优先：若应用需要 CAN 或 USB，STM32F103C8T6 可进入下一轮评估；若这些接口不需要且 20 引脚、16 KB Flash、4 KB SRAM 已足够，STM32F030F4P6TR 也可进入评估。三份资料没有价格信息，因此不能据此断言哪款成本最低。"
+  },
+  {
+    "op": "set_text",
+    "block": "P10",
+    "text": "高性能、较大存储与丰富接口优先：STM32F407VET6 在本示例中优先进入下一轮评估。其 168 MHz Cortex-M4+FPU、512 KB Flash、192+4 KB SRAM、Ethernet MAC、USB OTG 和更多定时器/ADC 资源与该目标最直接匹配。"
+  },
+  {
+    "op": "set_text",
+    "block": "P11",
+    "text": "小封装、较少引脚与简单控制优先：STM32F030F4P6TR 的 TSSOP20、15 个 GPIO、1 个 SPI、1 个 I2C 和 1 个 USART 更适合作为小封装候选；但必须检查接口数量和 16 KB/4 KB 存储是否满足固件需求。"
+  },
+  {
+    "op": "insert_section",
+    "anchor": "P14",
+    "clear": [],
+    "items": [
+      {
+        "group": [
+          {
+            "type": "note",
+            "text": "计算说明：风险维度缺少共同证据，标记为待评估并从总分中剔除；其余 90% 权重除以 0.90 重新归一化。得分仅用于演示透明的比较方法，不是器件质量排名。"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "op": "set_text",
+    "block": "P16",
+    "text": "推荐进入下一轮评估的型号及理由：高性能与丰富接口场景优先评估 STM32F407VET6；需要 CAN/USB 且成本敏感的场景评估 STM32F103C8T6；小封装、简单控制场景评估 STM32F030F4P6TR。"
+  },
+  {
+    "op": "set_text",
+    "block": "P17",
+    "text": "仍需项目负责人确认的事项：一是目标板卡的引脚复用、外部 PHY/收发器与存储需求；二是实际功耗、热、EMC 和软件移植验证；三是价格、库存、交期和生命周期。STM32F407VET6 的具体订货温度代码也应在订货信息页再次复核。"
+  },
+  {
+    "op": "insert_section",
+    "anchor": "P18",
+    "clear": [],
+    "items": [
+      {
+        "group": [
+          {
+            "type": "note",
+            "text": "来源范围：S1 共 116 个 PDF 文件页，S2 共 185 页，S3 共 91 页。本示例优先使用第 1 页特性摘要和具体型号/封装表；“未列出”不等于证明器件绝对不存在该能力，审核时可继续扩大检索范围。"
+          }
+        ]
+      }
+    ]
+  }
+]

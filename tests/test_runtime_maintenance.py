@@ -67,6 +67,21 @@ class RuntimeMaintenance(unittest.TestCase):
         self.assertTrue(all(p.is_dir() for p in (modified, extra, wrong, older, current)))
         self.assertFalse(rm.prune(self.cache, apply=True)["removed"])
 
+    def test_sandbox_can_install_and_lock_runtime_but_pruning_checks_all_ancestors(self):
+        original_lstat = rm.fs.lstat
+
+        def check_grant(path):
+            if Path(path) == self.cache.parent:
+                raise PermissionError(13, "ungranted ancestor", str(path))
+            return original_lstat(path)
+
+        with patch.object(rm.fs, "lstat", side_effect=check_grant):
+            root = self.install(16)
+            with rm.using_runtime(root), self.assertRaises(OSError):
+                with rm._lock(rm._lock_path(root, "10" * 32), exclusive=True, cache=self.cache):
+                    self.fail("The shared runtime lock should prevent an exclusive lock")
+            self.assertIn("ungranted ancestor", rm.prune(root, apply=True)["note"])
+
     def test_symlink_cannot_redirect_a_version_to_another_directory(self):
         clean, prev, current = [self.install(i) for i in range(1, 4)]
         keep = self.cache.parent / "keep"

@@ -30,7 +30,9 @@ class WordConverterTests(unittest.TestCase):
 
     def test_valid_docx_is_published_after_success(self):
         def convert(args, **options):
-            self.assertEqual(args[1:4], ["-oice", "-nme", str(self.source)])
+            self.assertEqual(args[1:3], ["-oice", "-nme"])
+            self.assertEqual(Path(args[3]).name, "in0.doc")
+            self.assertEqual(Path(args[3]).read_bytes(), self.source.read_bytes())
             self.assertNotEqual(args[-1], str(self.dest))
             self.assertEqual(Path(options["env"]["TEMP"]), Path(args[-1]).parent)
             self.assertEqual(Path(options["env"]["TMP"]), Path(args[-1]).parent)

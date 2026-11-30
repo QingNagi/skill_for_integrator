@@ -34,7 +34,7 @@ def task_rules(task):
     if re.search(r"(仅|只|本次).{0,12}(中间电压|中间值|Vnorm|标称电压|典型电压)|_?Vnorm\s*为中间值.{0,20}仅", t, re.I) or \
             (re.search(r"中间电压", t) and re.search(r"仅|只需", t)):
         r["cond_keep"] = ["Vnorm"]
-        why.append("条件=仅Vnorm（任务描述“仅需提取中间电压”）")
+        why.append("条件=仅Vnorm")
     elif re.search(r"(仅|只).{0,8}(最小电压|Vmin)", t, re.I):
         r["cond_keep"] = ["Vmin"]
         why.append("条件=仅Vmin")
@@ -76,6 +76,10 @@ def task_rules(task):
     if m:
         r["doc_version"] = m.group(1).replace(" ", "")
         why.append("规范版本=“%s”" % r["doc_version"])
+    if (re.search(r"(?:PASSED|PASS|通过|合格)[^。；;\n]{0,40}(?:填|记|写)[^。；;\n]{0,12}[“\"']?合格", t, re.I)
+            or re.search(r"判定(?:类|项)[^。；;\n]{0,16}(?:填|记|写)[^。；;\n]{0,12}合格", t)):
+        r["flags_to_judgment"] = True
+        why.append("PASSED 判定类项目=填合格")
     return r, why
 
 
@@ -227,7 +231,9 @@ class Planner(TablePlanningMixin):
                         if batch_q["key"].startswith("src:verify:"):
                             self.add_impact(batch_q, self.measurement_cells(t, rows, samples))
                 self.mark_stale(t, rows, samples, set())
-            self.report["unfilled"].append("规范型号适用性待确认，已暂停按规范和测试记录填写。")
+            self.report["unfilled"].append("审核人选择暂不采用未经核对的规范，规范和实测位置按要求留空。"
+                                           if self.excluded_by_reviewer(q["key"])
+                                           else "规范型号适用性待确认，已暂停按规范和测试记录填写。")
         else:
             for t, rg in regions:
                 self.plan_region(t, rg)
@@ -244,10 +250,17 @@ class Planner(TablePlanningMixin):
         return {"ops": self.ops, "questions": self.questions, "summary": self.summary, "report": self.report,
                 "rules": self.rules}
 
+    def excluded_by_reviewer(self, key):
+        """A source check the reviewer answered with 'leave blank'. Its follow-ups no longer apply."""
+        effect = self.answer_effect(key)
+        return (isinstance(effect, dict) and not effect.get("_default")
+                and (effect.get("ok") is False or effect.get("applicable") is False))
+
     def preview_followups(self):
         """List the questions that follow a pending source check, so the reviewer can answer them in the same turn.
         They are planned as if the check were confirmed and only take effect after it is."""
-        gates = [q for q in self.questions if q["key"].startswith(("src:spec:", "src:verify:"))]
+        gates = [q for q in self.questions if q["key"].startswith(("src:spec:", "src:verify:"))
+                 and not self.excluded_by_reviewer(q["key"])]
         if not gates:
             return
         assumed = dict(self.answers)
@@ -265,10 +278,16 @@ class Planner(TablePlanningMixin):
             return
         known = {q["key"] for q in self.questions}
         parents = [q["key"] for q in gates]
+        assumed_effects = {}
+        for gate in gates:
+            option = next((o for o in gate["options"] if o["effect"].get("ok") is True or o["effect"].get("applicable") is True), None)
+            if option:
+                assumed_effects[gate["key"]] = option["effect"]
         for q in questions:
             if q["key"] in known or q["key"].startswith(("src:spec:", "src:verify:")):
                 continue
-            self.questions.append(dict(q, conditional_on=q.get("conditional_on") or parents[-1], requires=parents, preview=True))
+            self.questions.append(dict(q, conditional_on=q.get("conditional_on") or parents[-1], requires=parents,
+                                       assumed_gates=assumed_effects, preview=True))
             known.add(q["key"])
 
     def check_unread(self):

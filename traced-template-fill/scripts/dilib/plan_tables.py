@@ -98,7 +98,8 @@ class TablePlanningMixin:
                     continue
                 r["spec_cells"].append({"target": "%s.R%d.C%d" % (t["id"], r["row"], tc), "symbol": r["sym"],
                                         "candidate": source_text, "kind": "规范字段",
-                                        "source": "%s:%s.R%d.C%d" % (alias, source_row["table"], source_row["r"], sc)})
+                                        "source": "%s:%s" % (alias, tablemap.source_cell_ref(
+                                            model, source_row["table"], source_row["r"], sc))})
         return result
 
     def add_spec_impact(self, q, table, rows, sample_columns):
@@ -185,13 +186,17 @@ class TablePlanningMixin:
             row_info["not_tested"] = any(re.search(r"不测试|不检验|设计保证|不考核", n) for n in notes)
             row_info["foot"] = ["注%s：%s" % (m, foot[m]) for m in marks if m in foot]
             out_rows.append(row_info)
-            ctext = "【规范】%s %s 第%d行%s" % (self.src[alias].m["name"], cap, i + 1,
+            row_label = lr["r"] + 1 if tablemap.is_sheet_table(lr["table"]) else i + 1
+            ctext = "【规范】%s %s 第%d行%s" % (self.src[alias].m["name"], cap, row_label,
                                             ("；" + "；".join(row_info["foot"])) if row_info["foot"] else "")
             self.ops.append({"id": self.oid(), "op": "comment", "anchor": "%s.R%d.C%d" % (t["id"], tr, tcols[0]["c"]),
-                             "text": ctext, "links": [{"label": "打开原文", "alias": alias, "ref": "%s.R%d" % (lr["table"], lr["r"])}],
+                             "text": ctext, "links": [{"label": "打开原文", "alias": alias,
+                                                       "ref": tablemap.source_row_ref(md, lr["table"], lr["r"])}],
                              "group": "spec:%d" % tr})
             self.report["fills"].append({"target": "%s 第%d行" % (t["id"], tr), "value": "%s %s" % (row_info.get("name", ""), row_info.get("sym", "")),
-                                         "source": "%s:%s.R%d" % (alias, lr["table"], lr["r"]), "how": "规范表逐行复制"})
+                                         "source": "%s:%s" % (alias, tablemap.source_row_ref(
+                                             md, lr["table"], lr["r"], md.by[lr["table"]].get("ncols"))), "how": "规范表逐行复制",
+                                         "source_kind": "spec"})
         return out_rows
 
     def _header_note_runs(self, md, tid, col):
@@ -268,19 +273,39 @@ class TablePlanningMixin:
             self.report["unfilled"].append("实测值列（%s）：没有提供测试数据文件（属于“指定来源没提供”，不等于没有数据）" % rg["id"])
             self.mark_stale(t, rows, sid_col, set())
             return
+        # A workbook that only carries empty sample columns is a specification/fill form, not this batch's data.
+        viable = {}
+        for a, m in sheets.items():
+            for sheet in m.m.get("sheets", []):
+                hi, _lc, sample_cols, _meta = testdata.detect_layout(sheet, dict(self.rules))
+                if not sample_cols:
+                    continue
+                parsed_probe = testdata.parse_sheet(sheet, dict(self.rules))
+                if not parsed_probe["samples"]:
+                    continue
+                # Do not mistake a specification table's numeric columns for sample headers.
+                spec_hdr = tablemap.sheet_header_row(tablemap._sheet_grid(sheet))
+                if spec_hdr is not None and spec_hdr < parsed_probe["header_row"] - 1:
+                    continue
+                data = sheet.get("rows") or []
+                if any(data[r][c] not in (None, "") for r in range(hi + 1, len(data))
+                       for c in sample_cols if c < len(data[r])):
+                    viable[a] = m
+                    break
+        choices = viable or sheets
         alias = None
         ans = self.answer_effect("td:source")
         if ans and not ans.get("_default") and ans.get("alias") in sheets:
             alias = ans["alias"]
-        elif len(sheets) > 1:
+        elif len(choices) > 1:
             q = {"key": "td:source", "topic": "数据来源", "question": "提供了多个表格文件，哪个是本次的测试数据？",
-                 "options": [{"label": "%s %s" % (a, m.m["name"]), "effect": {"alias": a}} for a, m in sheets.items()]}
+                 "options": [{"label": "%s %s" % (a, m.m["name"]), "effect": {"alias": a}} for a, m in choices.items()]}
             self.ask(q)
             self.add_impact(q, self.measurement_cells(t, rows, sid_col))
             self.mark_stale(t, rows, sid_col, set())
             return
         else:
-            alias = next(iter(sheets))
+            alias = next(iter(choices))
         md = self.src[alias]
         nonempty = [s for s in md.m["sheets"] if s["rows"]]
         if not nonempty:
@@ -309,7 +334,9 @@ class TablePlanningMixin:
                 if q["key"].startswith("src:spec:") or q["key"] == "src:verify:" + alias:
                     self.add_impact(q, cells)
             self.mark_stale(t, rows, sid_col, set())
-            self.report["unfilled"].append("%s：%d 个实测位置等待规范或批次确认" % (rg["id"], len(cells)))
+            message = ("%s：审核人确认缺少本批记录，%d 个实测位置按要求留空"
+                       if self.excluded_by_reviewer("src:verify:" + alias) else "%s：%d 个实测位置等待规范或批次确认")
+            self.report["unfilled"].append(message % (rg["id"], len(cells)))
             return
         scope = ":" + alias + ":" + rg["id"] + ":" + sheet["name"]
         sheet_scope = ":" + alias + ":" + sheet["name"]
@@ -377,6 +404,29 @@ class TablePlanningMixin:
             if effect is not None:
                 ans_map[key] = effect
         res = testdata.build(parsed, targets, rules, self.aliases, ans_map)
+        candidates = res.get("judgment_candidates") or []
+        if candidates:
+            key = "td:judgment" + scope
+            effect = self.answer_effect(key) or {}
+            allowed = bool(self.rules.get("flags_to_judgment")) or (
+                isinstance(effect, dict) and not effect.get("_default") and effect.get("judgment") is True)
+            if allowed:
+                symbols = {testdata.norm_sym(c["sym"]) for c in candidates}
+                for target in targets:
+                    if testdata.norm_sym(target.get("sym") or "") in symbols:
+                        target["column_type"] = "judgment"
+                res = testdata.build(parsed, targets, rules, self.aliases, ans_map)
+            elif not effect:
+                names = "、".join(dict.fromkeys(c["sym"] for c in candidates))
+                q = self.ask({"key": key, "topic": "判定填写",
+                              "question": "%s 的原始记录是 PASSED/FAILED 文本（%s），记录里只有实测值列。是否在实测值列填写“合格/不合格”？" % (
+                                  sheet["name"], names),
+                              "options": [{"label": "按原始记录在实测值列填“合格/不合格”", "effect": {"judgment": True}},
+                                          {"label": "实测值列留空，结论不填入", "effect": {"judgment": False}}]})
+                if q:
+                    self.add_impact(q, [c for c in self.measurement_cells(t, rows, sid_col)
+                                        if testdata.norm_sym(c.get("symbol") or "") in
+                                        {testdata.norm_sym(x["sym"]) for x in candidates}])
         checks = self.__dict__.setdefault("measurement_write_checks", {})
         for row in rows:
             if row.get("sym") in res["program_symbols"]:
@@ -425,7 +475,8 @@ class TablePlanningMixin:
         missing_samples = [s for s in res["samples"] if s not in sid_col]
         self.summary.append("[测试数据] %s %s：样品%s（第%d行为样品号，%s列为测试项）；条件=%s；多值=%s；已对应 %d 个参数；忽略 %d 项%s" % (
             alias, md.m["name"], "、".join(s + "#" for s in res["samples"]), parsed["header_row"], parsed["label_col"],
-            "全部" if res["rules"].get("cond_keep") == "all" else "/".join(res["rules"].get("cond_keep") or []) or "全部",
+            {"all": "全部", "ask": "待确认"}.get(res["rules"].get("cond_keep")) if isinstance(res["rules"].get("cond_keep"), str)
+            else "/".join(res["rules"].get("cond_keep") or []) or "全部",
             {"range": "范围(最小%s最大)" % res["rules"].get("range_sep", "~"), "max": "最大值", "min": "最小值",
              "mean": "平均值", "median": "中位数"}.get(res["rules"]["multi"], res["rules"]["multi"]),
             len(res["fills"]), len(res["ignored"]), ("；数据有样品%s但记录无对应列" % "、".join(missing_samples)) if missing_samples else ""))
@@ -633,21 +684,23 @@ class TablePlanningMixin:
                                      'from_cols':[scol], 'group': 'spec:%d' % r['row']})
                     r[key_of[role]] = new
                     written.append(cell)
-                    self.report["fills"].append({"target":cell,"value":new,"source":"%s:%s.R%d" % (alias,lr["table"],lr["r"]),
-                                                 "how":"按相同参数符号补充规范字段"})
+                    self.report["fills"].append({"target":cell,"value":new,"source":"%s:%s" % (
+                                                     alias, tablemap.source_row_ref(md, lr["table"], lr["r"], md.by[lr["table"]].get("ncols"))),
+                                                 "how":"按相同参数符号补充规范字段", "source_kind":"spec"})
                 elif not same(old, new):
                     bad.append((role, tc_, old, new))
             if written:
                 self.ops.append({'id':self.oid(), 'op':'comment','anchor':written[0], 'group':'spec:%d' % r['row'],
                                  'text':'【规范】%s 按符号 %s 匹配到源表第%d行' % (md.m['name'], sym, lr['r'] + 1),
-                                 'links':[{'label':'打开原文','alias':alias,'ref':'%s.R%d' % (lr['table'],lr['r'])}]})
+                                 'links':[{'label':'打开原文','alias':alias,
+                                           'ref':tablemap.source_row_ref(md, lr['table'], lr['r'])}]})
             if not bad:
                 continue
             ndrift += 1
             for role, tc_, old, new in bad:
                 self.stale.append({'kind': 'stale', 'cell': '%s.R%d.C%d' % (t['id'], r['row'], tc_), 'text': (cells.get((r['row'], tc_)) or {}).get('text', old), 'sample': '', 'param': sym, 'why': '与规范不一致（规范为“%s”）' % new})
             name_c = next((c['c'] for c in tcols if tablemap.role_of(c['path'])[0] == 'name'), bad[0][1])
-            self.ops.append({'id': self.oid(), 'op': 'comment', 'anchor': '%s.R%d.C%d' % (t['id'], r['row'], name_c), 'warn': True, 'links': [{'label': '打开原文', 'alias': alias, 'ref': '%s.R%d' % (lr['table'], lr['r'])}], 'text': '⚠【与规范不一致】%s：%s；没有覆盖，请确认以哪个为准' % (sym, '；'.join('%s 记录原有“%s”，规范“%s”' % (label_of[role], old, new) for role, tc_, old, new in bad))})
+            self.ops.append({'id': self.oid(), 'op': 'comment', 'anchor': '%s.R%d.C%d' % (t['id'], r['row'], name_c), 'warn': True, 'links': [{'label': '打开原文', 'alias': alias, 'ref': tablemap.source_row_ref(md, lr['table'], lr['r'])}], 'text': '⚠【与规范不一致】%s：%s；没有覆盖，请确认以哪个为准' % (sym, '；'.join('%s 记录原有“%s”，规范“%s”' % (label_of[role], old, new) for role, tc_, old, new in bad))})
         self.summary.append('[规范核对] 区域 %s 已有规范值，按符号与 %s:%s 逐行核对（没有覆盖）：%d 行与规范不一致，%d 行在规范表里找不到' % (rg['id'], alias, tid, ndrift, len(notin)))
         if notin:
             self.report['warnings'].append('记录里有、规范表里找不到的参数：' + '、'.join(notin[:8]))
@@ -655,10 +708,14 @@ class TablePlanningMixin:
     def rank_tables(self, tcols):
         '''所有候选源表按与目标数据区的匹配得分从高到低排序：[(得分, 别名, 表号)]；得分相同保持出现顺序。'''
         res = []
-        for alias, md in self.doc_sources().items():
-            for b in md.m['blocks']:
-                if b['t'] == 'tbl' and 'in' not in b and not b.get('cont') and b['nrows'] > 2:
-                    res.append((tablemap.table_score(md, b['id'], tcols, self.task), alias, b['id']))
+        for alias, md in self.src.items():
+            if md.m["type"] == "xlsx":
+                blocks = [b for b in md.by.values() if b.get("t") == "tbl" and tablemap.is_sheet_table(b.get("id", ""))]
+            else:
+                blocks = [b for b in md.m.get("blocks", []) if b["t"] == "tbl" and "in" not in b and not b.get("cont")]
+            for b in blocks:
+                if b.get("nrows", 0) > 2:
+                    res.append((tablemap.table_score(md, b["id"], tcols, self.task), alias, b["id"]))
         res.sort(key=lambda x: -x[0])
         return res
 
@@ -730,10 +787,20 @@ class TablePlanningMixin:
         target_codes = identity.identity_of(target)["model"] if target and hasattr(target, "m") else set()
         docs = self.doc_sources()
         spec_codes = set().union(*(identity.identity_of(model)["model"] for model in docs.values()))
+        # A worksheet that was recognised as a parameter table is a specification source too.
+        for model in self.src.values():
+            if model.m.get("type") != "xlsx":
+                continue
+            for block in model.by.values():
+                if block.get("t") != "tbl" or not tablemap.is_sheet_table(block.get("id", "")):
+                    continue
+                sheet = next((s for s in model.m.get("sheets", []) if s.get("name") == block.get("cap")), None)
+                if sheet is not None:
+                    spec_codes.update(identity.sheet_identity(model, sheet, identity.identity_of(target) if target else None)["model"])
         data_codes = set(data_models)
         codes = target_codes | spec_codes | data_codes
         key = "src:spec:" + ",".join(sorted(codes) or ["未标明"])
-        incomplete = bool(docs and (not target_codes or not spec_codes))
+        incomplete = bool((docs or spec_codes) and (not target_codes or not spec_codes))
         if len(codes) <= 1 and not incomplete:
             return True
         effect = self.answer_effect(key) or {}
@@ -741,13 +808,15 @@ class TablePlanningMixin:
             if self.answers[key].get("user_quote"):
                 self.verified_spec = (key, target_codes, spec_codes)
             return True
-        detail = "模板型号 %s，规范型号 %s，测试记录型号 %s。请核对所供规范是否适用于本任务。" % (
+        identity_detail = "模板型号 %s，规范型号 %s，测试记录型号 %s。" % (
             "、".join(sorted(target_codes)) or "未标明", "、".join(sorted(spec_codes)) or "未标明",
             "、".join(sorted(data_codes)) or "未标明")
+        detail = identity_detail + "请核对所供规范是否适用于本任务。"
         self.ask({"key": key, "topic": "规范适用", "question": detail,
                   "options": [{"label": "暂未核对，留空", "effect": {"applicable": False}},
                               {"label": "已核对，本任务适用所供规范", "effect": {"applicable": True}}]})
-        self.block_source(key, "规范型号", detail)
+        self.block_source(key, "规范型号", identity_detail + "审核人选择暂不采用未经核对的规范。"
+                          if self.excluded_by_reviewer(key) else detail)
         return False
 
     def block_source(self, key, name, detail):
@@ -773,11 +842,13 @@ class TablePlanningMixin:
         if effect.get("ok") is True and not effect.get("_default"):
             return spec_ok
         describe = lambda values: "、".join(sorted(values)) or "未标明"
-        detail = "%s：模板批号 %s，测试记录批号 %s；任务型号 %s，记录型号 %s；测试日期 %s / %s。请核对本批原始记录。" % (
+        identity_detail = "%s：模板批号 %s，测试记录批号 %s；任务型号 %s，记录型号 %s；测试日期 %s / %s。" % (
             md.m["name"], describe(template["batch"]), describe(book["batch"]), describe(codes),
             describe(book["model"]), describe(template["date"]), describe(book["date"]))
+        detail = identity_detail + "请核对本批原始记录。"
         self.ask({"key": key, "topic": "来源核对", "question": detail,
                   "options": [{"label": "缺少本批记录，实测值暂留空", "effect": {"ok": False}},
                               {"label": "已核对原始记录，所用测试数据属于本批", "effect": {"ok": True}}]})
-        self.block_source(key, md.m["name"], detail)
+        self.block_source(key, md.m["name"], identity_detail + "审核人确认缺少本批记录，按要求留空。"
+                          if self.excluded_by_reviewer(key) else detail)
         return False

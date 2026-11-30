@@ -2,19 +2,27 @@
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
+import secrets
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import zipfile
 from contextlib import contextmanager
 
 
+def io_path(path):
+    """Mirror dilib.fs.storage before the verified skill is unpacked and importable."""
+    full = os.path.abspath(path)
+    if os.name == "nt" and not full.startswith(("\\\\?\\", "\\\\.\\")):
+        full = "\\\\?\\UNC\\" + full[2:] if full.startswith("\\\\") else "\\\\?\\" + full
+    return Path(full)
+
+
 @contextmanager
 def install_lock(parent):
     import _winapi
-    lock = str(parent / ".traced-template-fill.install.lock")
+    lock = str(io_path(parent / ".traced-template-fill.install.lock"))
     while True:
         try:
             # No share mode, OPEN_ALWAYS. Windows releases the handle if an installer stops.
@@ -30,8 +38,31 @@ def install_lock(parent):
         _winapi.CloseHandle(handle)
 
 
+@contextmanager
+def staging_directory(parent):
+    """A fresh stage below the cache. tempfile asks for mode 0o700, which CPython 3.13+ turns into a
+    protected Windows DACL; the published runtime would keep that ACL instead of the cache's."""
+    for _ in range(100):
+        stage = parent / (".di-" + secrets.token_hex(6))
+        try:
+            if os.name == "nt":
+                io_path(stage).mkdir()
+            else:
+                stage.mkdir(mode=0o700)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise FileExistsError("Cannot create a staging directory in " + str(parent))
+    try:
+        yield stage
+    finally:
+        shutil.rmtree(io_path(stage), ignore_errors=True)
+
+
 def missing(root, files):
-    return [name for name in files if not (root / name).is_file() or not (root / name).stat().st_size]
+    base = io_path(root)
+    return [name for name in files if not (base / name).is_file() or not (base / name).stat().st_size]
 
 
 def publish_stage(stage, target, digest, required):
@@ -56,22 +87,30 @@ def publish_stage(stage, target, digest, required):
 
 def install(payload, target, digest, required):
     parent = target.parent
-    parent.mkdir(exist_ok=True, parents=True)
+    target_io = io_path(target)
+    target_io.parent.mkdir(exist_ok=True, parents=True)
     with install_lock(parent):
         marker = ".offline-payload.sha256"
-        if target.exists():
-            if not (target / marker).is_file() or (target / marker).read_text("ascii").strip() != digest:
+        if target_io.exists():
+            if not (target_io / marker).is_file() or (target_io / marker).read_text("ascii").strip() != digest:
                 raise ValueError("Existing installation does not match this payload: " + str(target))
             repair = missing(target, required)
             if not repair:
                 return
         else:
             repair = None
-        with tempfile.TemporaryDirectory(prefix=".di-", dir=parent) as temp:
+        with staging_directory(parent) as temp:
             stage = Path(temp) / "skill"
-            stage.mkdir()
-            with payload.open("rb") as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+            stage_io = io_path(stage)
+            stage_io.mkdir()
+            # Compare canonical member paths but pass the same user-selected spelling of stage
+            # and target to the maintenance receipt, which also checks their parent relationship.
+            root = stage_io.resolve(strict=True)
+            with io_path(payload).open("rb") as stream:
+                checksum = hashlib.sha256()
+                while chunk := stream.read(1024 * 1024):
+                    checksum.update(chunk)
+                if checksum.hexdigest() != digest:
                     raise ValueError("SHA256 mismatch: " + str(payload))
                 stream.seek(0)
                 with zipfile.ZipFile(stream) as archive:
@@ -79,8 +118,8 @@ def install(payload, target, digest, required):
                         parts = PurePosixPath(entry.filename).parts
                         if not parts or parts[0] != "traced-template-fill" or len(parts) < 2 or ".." in parts:
                             raise ValueError("Invalid archive member: " + entry.filename)
-                        path = stage.joinpath(*parts[1:]).resolve()
-                        if not path.is_relative_to(stage):
+                        path = root.joinpath(*parts[1:]).resolve()
+                        if not path.is_relative_to(root):
                             raise ValueError("Archive member escaped the stage")
                         if entry.is_dir():
                             path.mkdir(parents=True, exist_ok=True)
@@ -90,7 +129,7 @@ def install(payload, target, digest, required):
                                 shutil.copyfileobj(src, dst)
             python = stage / "runtime/python/python.exe"
             paired = stage / "runtime/stage_skill.py"
-            if paired.is_file():
+            if io_path(paired).is_file():
                 source = Path(__file__).resolve().parent.parent
                 subprocess.run([python, "-I", "-B", paired, source, stage], check=True)
             if missing(stage, required):
@@ -101,22 +140,22 @@ def install(payload, target, digest, required):
             subprocess.run([python, "-B", "-X", "utf8", stage / "scripts/di.py", "--help"],
                            check=True, env=env, stdout=subprocess.DEVNULL)
             check_temp = Path(temp) / "selfcheck-temp"
-            check_temp.mkdir()
+            io_path(check_temp).mkdir()
             env.update(TEMP=str(check_temp), TMP=str(check_temp), TMPDIR=str(check_temp))
             subprocess.run([python, "-B", "-X", "utf8", stage / "scripts/offline_check.py"],
                            check=True, env=env, stdout=sys.stderr)
             if repair is None:
                 subprocess.run([python, "-I", "-B", stage / "scripts/dilib/runtime_maintenance.py",
                                 stage, target, digest], check=True)
-                (stage / marker).write_text(digest + "\n", encoding="ascii")
-                publish_stage(stage, target, digest, required)
+                (stage_io / marker).write_text(digest + "\n", encoding="ascii")
+                publish_stage(stage_io, target_io, digest, required)
             else:
                 for name in repair:
-                    path = target / name
+                    path = target_io / name
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    os.replace(stage / name, path)
+                    os.replace(stage_io / name, path)
 
 
 if __name__ == "__main__":
     archive_path, destination, checksum, manifest = sys.argv[1:]
-    install(Path(archive_path), Path(destination), checksum, Path(manifest).read_text("utf-8").splitlines())
+    install(Path(archive_path), Path(destination), checksum, io_path(manifest).read_text("utf-8").splitlines())

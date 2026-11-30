@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import struct
+from . import fs
 
 
 _MAX_BYTES = 64 * 1024 * 1024
@@ -127,9 +128,9 @@ def ordinary_xls(src):
         return False
     path = Path(src).absolute()
     try:
-        if path.stat().st_size > _MAX_BYTES:
+        if fs.stat(path).st_size > _MAX_BYTES:
             return False
-        with path.open("rb") as file:
+        with fs.open(path, "rb") as file:
             if file.read(8) != _OLE_HEADER:
                 return False
         data = _workbook_stream(path)

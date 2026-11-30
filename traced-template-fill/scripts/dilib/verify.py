@@ -169,6 +169,11 @@ def _testdata(plan, models, rules, res, target=None):
         value, how, tgt = f.get('value', ''), f.get('how', ''), f.get('target', '')
         if value == '':
             continue        # 留空不是“填入”；留空由问题回答或“无数据”决定，已在报告里单列
+        if f.get('source_kind') == 'spec':
+            # Specification rows are copied cell by cell and read back as a block; the combined
+            # row label is not one literal value in the workbook. The draft readback covers them.
+            res['skipped'].append('%s：%s' % (tgt, how))
+            continue
         md = models.get(m.group(1))
         if md is None or md.m['type'] != 'xlsx':
             _bad(res, tgt, '找不到登记的源工作簿 ' + m.group(1))
@@ -222,6 +227,15 @@ def _testdata(plan, models, rules, res, target=None):
             ok = codes and all(code in (0, 1) for code in codes) and f['pass_code'] in (0, 1)
             expected = rules['pass_text' if all(code == f['pass_code'] for code in codes) else 'fail_text']
             why = None if ok and expected == value else '状态码或记录结论与所选的状态定义不符'
+        elif f.get('value_kind') == 'flags':
+            words = [str(raw).strip().upper() for raw in raws]
+            if words and all(word in testdata.PASS_WORDS for word in words):
+                expected = rules['pass_text']
+            elif any(word in testdata.FAIL_WORDS for word in words):
+                expected = rules['fail_text']
+            else:
+                expected = None
+            why = None if expected == value else '原文判定与填写的合格/不合格不符'
         elif f.get('value_kind') == 'limits':
             lo, hi = map(testdata.parse_limit, f['limits'])
             numbers = [testdata.measurement_number(raw) for raw in raws]
@@ -271,16 +285,32 @@ def verify_draft(job, plan, draft=None):
 
 # ----------------------------------------------------------------------- 规范表行
 def _src_row_texts(md, ref, cols=None):
-    '''T3.R2 -> 源表该行（或其中指定列）的单元格文字，合并单元格已填充；找不到返回 None。'''
+    '''T3.R2 或 Sheet!A7:I7 -> 源表该行（或其中指定列）的单元格文字，合并单元格已填充；找不到返回 None。'''
+    if md is None:
+        return None
     m = re.match(r'^(T\d+)\.R(\d+)$', ref or '')
-    if not m or md is None or m.group(1) not in md.by or md.by[m.group(1)].get('t') != 'tbl':
-        return None
-    grid = md.table_grid(m.group(1))[0]
-    r = int(m.group(2))
-    if r >= len(grid):
-        return None
-    row = grid[r] if cols is None else [grid[r][c] for c in cols if c < len(grid[r])]
-    return [x for x in row if x and x.strip()]
+    if m:
+        if m.group(1) not in md.by or md.by[m.group(1)].get('t') != 'tbl':
+            return None
+        grid = md.table_grid(m.group(1))[0]
+        r = int(m.group(2))
+        if r >= len(grid):
+            return None
+        row = grid[r] if cols is None else [grid[r][c] for c in cols if c < len(grid[r])]
+        return [x for x in row if x and x.strip()]
+    m = re.match(r'^(.+)!([A-Za-z]+)(\d+)(?::[A-Za-z]+(\d+))?$', ref or '')
+    if m and md.m.get('type') == 'xlsx':
+        from . import tablemap
+        sheet = next((s for s in md.m.get('sheets', []) if s.get('name') == m.group(1)), None)
+        if sheet is None:
+            return None
+        grid = tablemap._sheet_grid(sheet)
+        r = int(m.group(3)) - 1
+        if r < 0 or r >= len(grid):
+            return None
+        row = grid[r] if cols is None else [grid[r][c] for c in cols if c < len(grid[r])]
+        return [str(x) for x in row if x not in (None, '') and str(x).strip()]
+    return None
 
 
 def _covered(value, texts):

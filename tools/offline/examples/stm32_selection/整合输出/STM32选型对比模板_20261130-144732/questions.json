@@ -1,0 +1,28 @@
+[
+ {
+  "key": "fields:missing",
+  "topic": "无来源字段",
+  "question": "以下字段在源文件中找不到来源：内核/最高主频、Flash/SRAM、封装/引脚数、GPIO数量、定时器类型与数量、DMA/看门狗/RTC、调试接口、ADC分辨率/通道数、ADC转换速率、比较器/DAC/温度传感器、USART/UART、SPI/I2C。如何处理？",
+  "options": [
+   {
+    "label": "留空，审核时人工填写",
+    "effect": {
+     "skip": true
+    }
+   },
+   {
+    "label": "我现在提供（回答中写明“字段=值”）",
+    "effect": {
+     "free": true
+    }
+   }
+  ],
+  "recommended": 0,
+  "id": "Q1",
+  "input_fp": "3313c19438fb",
+  "rule_sha256": "28436bb9128233ba6dc07d26b6af7fdab35d67dfff82fcf81d3429baf8c6a84a",
+  "answered": true,
+  "learned": false,
+  "defaulted": false
+ }
+]

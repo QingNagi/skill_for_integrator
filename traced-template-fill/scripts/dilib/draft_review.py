@@ -7,6 +7,10 @@ import os
 
 from . import office
 from .common import out, short
+from . import fs
+
+SNAPSHOT_GUIDANCE = ("用草稿批注中的链接打开来源快照。Word 快照使用书签，并对可定位的正文标黄。"
+                     "Excel 工作簿可按单元格地址定位。CSV、TSV、PDF 和文本快照请按批注中的位置核对。")
 
 
 def pending(qs):
@@ -42,7 +46,7 @@ def check_with_office(path):
         return "失败：%s" % e
 
 
-def write_report(job, plan, draft, ver, warns, used_defaults=False):
+def write_report(job, plan, draft, ver, warns, used_defaults=False, path_warnings=()):
     from pathlib import Path
     from .decisions import HEAD_LABEL, ledger
     rep = plan["report"]
@@ -51,7 +55,7 @@ def write_report(job, plan, draft, ver, warns, used_defaults=False):
          "- 生成时间：%s" % datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
          "- 草稿：%s" % draft, "- 任务描述：%s" % (job.data.get("task") or "（无）"),
          "- 源文件：" + "；".join("%s=%s" % (s["alias"], s["path"]) for s in job.data["sources"]), "",
-         "## 审核方法", "1. 打开草稿，每处填写的内容都带批注；批注中的“▶打开原文/▶1#”等链接可直接跳到源文件快照中的对应位置（已黄色高亮）。",
+         "## 审核方法", "1. " + SNAPSHOT_GUIDANCE,
          "2. 带“⚠”的批注表示需要重点确认（近似匹配、按推荐默认处理、数值可疑等）。",
          "3. 可直接修改草稿内容，或在草稿中添加批注写修改意见；保存并关闭后告诉助手“确认定稿”或“按批注修改”。", "",
          "## 规划摘要"] + ["- " + s for s in plan["summary"]] + [""]
@@ -71,12 +75,14 @@ def write_report(job, plan, draft, ver, warns, used_defaults=False):
         if model.m.get("backend_note"):
             runtime.insert(0, "> ⚠ %s 已降级读取。%s" % (alias, model.m["backend_note"]))
     L[2:2] = runtime
+    if path_warnings:
+        L[2:2] = ["## 交付路径提示", ""] + ["- " + item["message"] for item in path_warnings] + [""]
     if job.data.get("word_questions", {}).get(os.path.basename(draft)):
         L += ["## 在 Word 中核对来源或样品",
               "在草稿开头的“Word 核对”批注下，用自己的姓名直接回复“确认 N”，N 对应批注里的选项。"
               "有明确提示时也可回复“确认”。定稿时会读取署名和原话，将决定保存到 decisions.jsonl。"
               "所选答案影响填写时，请重新生成草稿，复核新值。仅标记已解决无法记录确认人。", ""]
-    if os.path.isfile(job.p("decisions.jsonl")):
+    if fs.is_file(job.p("decisions.jsonl")):
         L += ["本任务的关键确认原话和涉及的问题、草稿版本保存在同目录 decisions.jsonl。", ""]
     if answers:
         L += ["## 已确认的问题"]
@@ -115,5 +121,5 @@ def write_report(job, plan, draft, ver, warns, used_defaults=False):
         L += ["## 警告"] + ["- " + x for x in rep["warnings"] + list(warns)] + [""]
     from .pdf_ocr import snapshot_evidence
     L.extend(snapshot_evidence(job, job.source_models()))
-    with open(job.p("审核报告.md"), "w", encoding="utf-8") as f:
+    with fs.open(job.p("审核报告.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(L))

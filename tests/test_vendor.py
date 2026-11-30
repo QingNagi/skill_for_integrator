@@ -20,11 +20,18 @@ import build_offline_bundle as bundle
 class VendorIntegrityTests(unittest.TestCase):
     def test_source_zip_requires_no_wheel_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:
-            output, _ = bundle.build(tmp, "test", "source", Path(tmp) / "no-vendor-directory")
+            args = ["--out", tmp, "--tag", "test", "--platform", "source",
+                    "--vendor-dir", str(Path(tmp) / "no-vendor-directory")]
+            self.assertEqual(bundle.main(args), 0)
+            output = Path(tmp) / "traced-template-fill-test-source.zip"
+            checksum = f"{hashlib.sha256(output.read_bytes()).hexdigest()}  {output.name}\n".encode("ascii")
+            self.assertEqual(output.with_suffix(".zip.sha256").read_bytes(), checksum)
+            self.assertEqual((output.parent / "SHA256SUMS-test.txt").read_bytes(), checksum)
             with zipfile.ZipFile(output) as archive:
                 paths = [item[len(bundle.TOP) + 1:] for item in archive.namelist()]
                 for name in archive.namelist():
                     archive.read(name).decode("utf-8")
+        self.assertEqual(paths, sorted(paths))
         self.assertIn("SKILL.md", paths)
         self.assertIn("config/wheels.lock.json", paths)
         self.assertFalse(any(p.startswith(("assets/", "vendor/")) for p in paths))
@@ -143,10 +150,10 @@ class VendorIntegrityTests(unittest.TestCase):
 
             with patch.object(bs.os, "rename", side_effect=initially_busy):
                 dest = Path(bs._unpack(path, spec, cache))
-            self.assertEqual(calls, [dest, dest])
+            self.assertEqual(calls, [bs.fs.storage(dest), bs.fs.storage(dest)])
             self.assertTrue((dest / "pdfplumber/__init__.py").is_file())
 
-    def test_untrusted_wheel_and_modified_extracted_code_are_rejected(self):
+    def test_untrusted_wheel_is_rejected_and_modified_cache_restored(self):
         spec = fetch.PURE_WHEELS["pypdf"]
         path = Path(fetch.VENDOR) / "py" / spec[0]
         if not path.exists():
@@ -156,13 +163,13 @@ class VendorIntegrityTests(unittest.TestCase):
             dest = Path(bs._unpack(path, spec, cache))
             self.assertEqual(Path(bs._unpack(path, spec, cache)), dest)
             (dest / "unexpected.py").write_text("x=1", encoding="utf-8")
-            with self.assertRaises(ValueError):
-                bs._unpack(path, spec, cache)
-            (dest / "unexpected.py").unlink()
+            self.assertEqual(Path(bs._unpack(path, spec, cache)), dest)
+            self.assertFalse((dest / "unexpected.py").exists())
             module = dest / "pypdf/__init__.py"
+            original = module.read_bytes()
             module.write_bytes(b"#" * module.stat().st_size)
-            with self.assertRaises(ValueError):
-                bs._unpack(path, spec, cache)
+            self.assertEqual(Path(bs._unpack(path, spec, cache)), dest)
+            self.assertEqual(module.read_bytes(), original)
             modified = Path(tmp) / path.name
             modified.write_bytes(b"x" * spec[1])
             with self.assertRaises(ValueError):

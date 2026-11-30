@@ -59,9 +59,9 @@ def analyze_table(t):
             r2 = r
             while r2 + 1 < nrows and (empty_row[r2 + 1] or datalike(r2 + 1)) and tuple((c["c"], c.get("cs", 1)) for c in rows[r2 + 1]) == sig:
                 r2 += 1
-            filled = any(not empty_row[x] for x in range(r, r2 + 1))
-            if filled and r2 > r and header_like(r):
+            if r2 > r and header_like(r):
                 r += 1  # 首行是表头（与数据行结构相同）：数据从下一行开始
+            filled = any(not empty_row[x] for x in range(r, r2 + 1))
             if (r2 > r or len(sig) >= 3) and (not filled or r2 - r >= 3):
                 hr_end = r - 1
                 if hr_end >= 0:

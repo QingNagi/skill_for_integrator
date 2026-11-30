@@ -291,6 +291,24 @@ class BlindCaseFlowTests(unittest.TestCase):
         keys = {q["id"]: q["key"] for q in json.loads((job / "questions.json").read_text("utf-8"))}
         self.assertEqual(defaults, [keys[gate]])
 
+    def test_preview_answers_survive_confirming_the_assumed_source_choice(self):
+        first = self.call("run", "--json", "-t", "模板.docx", "-s", "详细规范.docx", "-s", "测量表.xlsx", "--task", self.task)
+        gate = next(iter(first["question_groups"]))
+        children = first["question_groups"][gate]
+        self.assertTrue(children)
+        job = Path(first["job"])
+        picks = ["%s=1" % self.id_of(form)
+                 for form in first["all_questions"] if self.id_of(form) in children]
+        self.assertTrue(picks)
+        partial = self.call("answer", job, *picks, "--json",
+                            "--user-quote", "已核对原始记录，所用测试数据属于本批；其余按推荐。")
+        self.assertEqual(partial["status"], "needs_answers", partial)
+        self.assertIn(gate, {self.id_of(form) for form in partial["all_questions"]})
+        confirmed = self.call("answer", job, "%s=2" % gate, "--user-quote",
+                              "已核对原始记录，所用测试数据属于本批。", "--json")
+        asked = {self.id_of(form) for form in confirmed.get("all_questions", [])}
+        self.assertFalse(asked & set(children), "preview answers given for the assumed positive choice must survive")
+
     def test_follow_up_answers_are_asked_again_when_the_source_check_changes(self):
         first = self.call("run", "--json", "-t", "模板.docx", "-s", "详细规范.docx", "-s", "测量表.xlsx", "--task", self.task)
         gate = next(iter(first["question_groups"]))

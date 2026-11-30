@@ -9,9 +9,12 @@ from pathlib import Path
 
 from . import evidence
 from .common import DIError, ReviewBlocked, out, read_json, write_json
-from .decisions import SOURCES, answer_binding, ledger, protected_question, record_decision, verify_receipts
+from .decisions import (SOURCES, answer_binding, inactive_decision, ledger, protected_question, record_decision,
+                        verify_receipts)
 from .job import Job
+from .names import fit_name
 from .preferences import locked_preferences, project_dir
+from . import fs
 
 
 class _Delivery:
@@ -57,8 +60,8 @@ def enable(path, state):
 
 def file_record(path, expected=None):
     from .batch_workflow import file_sha
-    p = Path(path).resolve()
-    if not p.is_file():
+    p = fs.resolve(Path(path))
+    if not fs.is_file(p):
         raise ReviewBlocked("交接所需文件缺失：" + str(p))
     sha = file_sha(p)
     if expected and sha != expected:
@@ -100,6 +103,8 @@ def protected_answers(job, qs, answers):
     relevant = {**shared, **{k: v for k, v in answers.items() if isinstance(v, dict)
                              and v.get("fp") == fp}}
     questions = {q["key"]: q for q in qs if q.get("answered")}
+    # Decisions about a source the reviewer has since excluded stay on record but no longer apply.
+    relevant = {k: v for k, v in relevant.items() if k in questions or not inactive_decision(k, relevant)}
     if any(protected_question(k) and k not in questions for k in relevant):
         raise ReviewBlocked("受保护决定缺少当前问题及选项，请重新规划核对：" + job.dir)
     items = []
@@ -163,8 +168,8 @@ def finish_plan(path, state, jobs, result):
     sha = evidence.digest(content)
     pointer = state.get("active_handoff", {})
     if pointer.get("content_sha256") != sha:
-        folder = path.parent / ("交接_" + path.stem + "_" + uuid.uuid4().hex[:12])
-        folder.mkdir()
+        folder = path.parent / fit_name("交接_" + path.stem, "_" + uuid.uuid4().hex[:12])
+        fs.mkdir(folder)
         manifest = folder / "handoff.json"
         write_json(manifest, content)
         pointer = {"path": str(manifest), "content_sha256": sha, "file_sha256": file_record(manifest)["sha256"]}
@@ -298,8 +303,8 @@ def guarded_jobs(content, state):
     jobs = [Job(jd) for jd in paths]
     from .batch_workflow import changed_deliveries
     untracked = [j for j in jobs if j.dir not in state.get("drafts", {}) and
-                 (j.drafts() or Path(j.p("审核报告.md")).exists() or
-                  (Path(j.p("草稿")).is_dir() and any(Path(j.p("草稿")).iterdir())))]
+                 (j.drafts() or fs.exists(Path(j.p("审核报告.md"))) or
+                  (fs.is_dir(Path(j.p("草稿"))) and any(fs.iterdir(Path(j.p("草稿"))))))]
     if changed_deliveries(jobs, state) or untracked:
         raise ReviewBlocked("发现未登记、已修改或缺失的交付文件。请先人工核对现有草稿和报告。")
     for job, row in zip(jobs, content["jobs"]):
@@ -316,7 +321,7 @@ def check_sealed(jobs, content, state):
 def cmd_deliver(a):
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise ReviewBlocked("deliver 需要在独立交互式终端显示问题并由审核人输入。")
-    manifest = Path(a.manifest).resolve()
+    manifest = fs.resolve(Path(a.manifest))
     try:
         content = read_json(manifest)
     except ValueError as exc:
@@ -324,7 +329,7 @@ def cmd_deliver(a):
     if manifest.name != "handoff.json" or not isinstance(content, dict) or content.get("schema") != 1 or not isinstance(content.get("batch"), str):
         raise DIError("请指定本批交接目录中的 handoff.json。")
     path = Path(content["batch"])
-    if not path.is_file() or manifest.parent.parent != path.parent:
+    if not fs.is_file(path) or manifest.parent.parent != path.parent:
         raise ReviewBlocked("清单与原始批次的位置不匹配。")
     with locked_preferences(path.parent, path.name + ".lock"):
         state = read_json(path)

@@ -15,12 +15,12 @@ import datetime
 import difflib
 import os
 import re
-import shutil
 from xml.etree import ElementTree as ET
 
 from .common import TOOL_AUTHOR, TOOL_INITIALS, lock_file_of, short
 from .ooxml import CT_COMMENTS, NS, RT_COMMENTS, W_P, W_R, W_T, Package, make_rpr, make_run, qn, w
 from .read_docx import DocxReader
+from . import fs
 
 R_PREFIX = '{%s}' % NS['r']
 W14 = 'http://schemas.microsoft.com/office/word/2010/wordml'
@@ -487,10 +487,10 @@ def _merge(job, prev, pristine, new, discard, res):
             from .provenance import mark
             mark(merged, job, new, "draft")
             merged.save(tmp)
-            os.replace(tmp, new)
+            fs.replace(tmp, new)
         finally:
-            if os.path.exists(tmp):
-                os.remove(tmp)
+            if fs.exists(tmp):
+                fs.unlink(tmp)
         res.update(kept=len(edits), comments=len(hum))
         if hum or complex_comments or edits or snotes:
             res['notes'].append('合并：已保留审核稿内的修改、批注及其附件。')
@@ -557,10 +557,10 @@ def _merge(job, prev, pristine, new, discard, res):
             from .provenance import mark
             mark(ours_rd.pkg, job, new, "draft")
             ours_rd.pkg.save(tmp)
-            os.replace(tmp, new)
+            fs.replace(tmp, new)
         finally:
-            if os.path.exists(tmp):
-                os.remove(tmp)
+            if fs.exists(tmp):
+                fs.unlink(tmp)
     res['kept'], res['conflicts'], res['comments'] = kept, len(conflicts), ncom
     res['conflict_ids'] = conflicts
     old_marks = _structural_revisions(base_rd)
@@ -586,9 +586,9 @@ def _merge(job, prev, pristine, new, discard, res):
 
 def _same_file_contents(left_path, right_path):
     # Office may rewrite a file with an unchanged size and timestamp.
-    if os.path.getsize(left_path) != os.path.getsize(right_path):
+    if fs.stat(left_path).st_size != fs.stat(right_path).st_size:
         return False
-    with open(left_path, 'rb') as left, open(right_path, 'rb') as right:
+    with fs.open(left_path, 'rb') as left, fs.open(right_path, 'rb') as right:
         while True:
             chunk = left.read(1024 * 1024)
             if chunk != right.read(1024 * 1024):
@@ -604,7 +604,7 @@ def merge_previous(job, prev, new, discard=False):
     discarded（只在 discard 时）丢弃的 (人工修改数, 人工批注数)，skipped/crashed 表示没做合并。'''
     res = {'kept': 0, 'conflicts': 0, 'comments': 0, 'conflict_ids': [], 'notes': [], 'items': [],
            'discarded': None, 'skipped': None, 'crashed': False}
-    if not prev or not os.path.exists(prev):
+    if not prev or not fs.exists(prev):
         res['skipped'] = 'first'
         return res
     if not discard:
@@ -613,7 +613,7 @@ def merge_previous(job, prev, new, discard=False):
                 res['items'].append(dict(item))
                 res['notes'].append('合并：' + item['detail'])
     pristine = os.path.join(os.path.dirname(prev), '.原始', os.path.basename(prev))
-    if not os.path.exists(pristine):
+    if not fs.exists(pristine):
         res['skipped'] = 'nobase'
         if not discard:
             msg = '上一版草稿缺少 .原始 副本，无法判断审核人改过什么，人工修改没有带到新版，请对照上一版手工处理'
