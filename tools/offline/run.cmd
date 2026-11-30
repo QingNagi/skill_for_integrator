@@ -53,25 +53,18 @@ echo Cannot create an installation staging directory in the cache. 1>&2
 exit /b 1
 :staged
 set "rc=1"
-set "inStage="
 set "step=copy"
 copy /b /y "%kit%payload.zip" "%stage%\payload.zip" >nul || goto cleanup
 set "step=hash"
-rem Keep the native hash and archive tools' filename arguments ASCII in any project or cache.
-pushd "%stage%" || goto cleanup
-set "inStage=1"
-"%system%\certutil.exe" -hashfile payload.zip SHA256 > computed.sha256 || goto cleanup
+"%system%\certutil.exe" -hashfile "%stage%\payload.zip" SHA256 > "%stage%\computed.sha256" || goto cleanup
 set "step=checksum"
-"%system%\findstr.exe" /i /l /x /c:"%digest%" < computed.sha256 >nul || goto cleanup
+"%system%\findstr.exe" /i /l /x /c:"%digest%" < "%stage%\computed.sha256" >nul || goto cleanup
 set "step=extract"
-"%tar%" -xf payload.zip "traced-template-fill/runtime/python" || goto cleanup
-popd
-set "inStage="
+"%tar%" -xf "%stage%\payload.zip" -C "%stage%" "traced-template-fill/runtime/python" || goto cleanup
 set "step=install"
 "%stage%\traced-template-fill\runtime\python\python.exe" -B -X utf8 "%kit%cmd_install.py" "%stage%\payload.zip" "%installed%" "%digest%" "%kit%runtime-files.txt"
 set "rc=%errorlevel%"
 :cleanup
-if defined inStage popd
 rem stage is a fresh direct child of the absolute cache path.
 for %%P in ("%stage%\..") do if /i "%%~fP"=="%cache%" rd /s /q "%ioCache%\%stageName%"
 if "%rc%"=="0" goto launch
