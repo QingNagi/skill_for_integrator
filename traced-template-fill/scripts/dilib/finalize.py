@@ -14,6 +14,7 @@ from pathlib import Path
 from . import office
 from .common import TOOL_AUTHOR, DIError, ReviewBlocked, ensure_dir, lock_file_of, short
 from .decisions import SOURCES, answer_binding, ledger, record_decision, require_quote, signed_preference, verify_receipts
+from .filetypes import FINAL_FORMATS, final_formats
 from .ooxml import NS, W_P, W_R, W_T, Package, validate_package_limits, w
 from .safe_xml import parse_xml
 from . import fs
@@ -437,6 +438,10 @@ def recipient_check(path):
 
 def finalize(job, draft, out_formats=None, reviewer_comments="ask", strip_template_comments=False, accept_unverified=False,
              user_quote=None, template_comments="ask", require_signed=False):
+    fmts = final_formats(out_formats) or final_formats(job.data.get("formats"))
+    orig_ext = os.path.splitext(job.data["target"]["path"])[1].lower().lstrip(".")
+    if not fmts and orig_ext in ("doc", "rtf"):
+        fmts = [orig_ext]
     if accept_unverified:
         require_quote(user_quote, "final --accept-unverified")
     if lock_file_of(draft):
@@ -579,11 +584,8 @@ def finalize(job, draft, out_formats=None, reviewer_comments="ask", strip_templa
     except OSError:
         pass
     produced = [final_docx]
-    fmts = [f.lower().lstrip(".") for f in (out_formats or job.data.get("formats") or [])]
-    orig_ext = os.path.splitext(job.data["target"]["path"])[1].lower().lstrip(".")
-    if not fmts and orig_ext not in ("docx",):
-        fmts = [orig_ext] if orig_ext in ("doc", "wps", "rtf") else []
-    errs = []
+    errs = ["%s：不支持此终稿格式。可用格式为 %s。" % (fmt, "、".join(FINAL_FORMATS))
+            for fmt in fmts if fmt not in FINAL_FORMATS]
     conv = [(final_docx, os.path.join(out_dir, final_name(job.stem, f)), f) for f in fmts if f in ("doc", "pdf", "rtf")]
     if conv:
         res = office.convert_many(conv)
@@ -595,15 +597,19 @@ def finalize(job, draft, out_formats=None, reviewer_comments="ask", strip_templa
     if "md" in fmts:
         from .export_md import docx_to_md
         md_path = os.path.join(out_dir, final_name(job.stem, "md"))
-        docx_to_md(final_docx, md_path)
-        produced.append(md_path)
+        try:
+            docx_to_md(final_docx, md_path)
+        except (DIError, OSError) as exc:
+            errs.append("md：%s" % exc)
+        else:
+            produced.append(md_path)
     pristine = job.p("草稿", ".原始", version_name)
     changes = human_changes(pristine, final_docx)
     report = Path(out_dir, "终稿审核报告.md")
     head = ledger(Path(job.p("decisions.jsonl")), optional=True)[1]
     warnings_for_paths = getattr(job, "artifact_warnings", None)
     path_warnings = warnings_for_paths(draft=draft, finals=produced) if warnings_for_paths else []
-    lines = ["# 终稿审核报告", "", "审核草稿：" + version_name, "决定日志 SHA-256：" + head, "",
+    lines = ["# 终稿审核报告", "", "审核草稿：" + version_name, "决定日志链头 SHA-256：" + head, "",
              "## 受保护决定", "", "署名来自 Word 批注或终端登录账户。Agent 转述中的姓名由提交者填写。", ""]
     if path_warnings:
         lines[2:2] = ["## 交付路径提示", ""] + ["- " + item["message"] for item in path_warnings] + [""]
@@ -613,6 +619,8 @@ def finalize(job, draft, out_formats=None, reviewer_comments="ask", strip_templa
             row["key"], row["label"], SOURCES.get(source, source), source, row["author"], row["time"], row["fp"]))
     if not audit:
         lines.append("本次无受保护决定。")
+    if errs:
+        lines.extend(["", "## 未导出的请求格式", ""] + ["- " + error for error in errs])
     if warns or accepted:
         lines.extend(["", "## 提示与遗留项", ""] + ["- " + line for line in warns + accepted])
     fs.write_text(report, "\n".join(lines) + "\n", encoding="utf-8")

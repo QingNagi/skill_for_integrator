@@ -9,6 +9,9 @@ from . import office
 from .common import out, short
 from . import fs
 
+SNAPSHOT_GUIDANCE = ("用草稿批注中的链接打开来源快照。Word 快照使用书签，并对可定位的正文标黄。"
+                     "Excel 工作簿可按单元格地址定位。CSV、TSV、PDF 和文本快照请按批注中的位置核对。")
+
 
 def pending(qs):
     return [q for q in qs if not q.get("answered")]
@@ -52,7 +55,7 @@ def write_report(job, plan, draft, ver, warns, used_defaults=False, path_warning
          "- 生成时间：%s" % datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
          "- 草稿：%s" % draft, "- 任务描述：%s" % (job.data.get("task") or "（无）"),
          "- 源文件：" + "；".join("%s=%s" % (s["alias"], s["path"]) for s in job.data["sources"]), "",
-         "## 审核方法", "1. 打开草稿，每处填写的内容都带批注；批注中的“▶打开原文/▶1#”等链接可直接跳到源文件快照中的对应位置（已黄色高亮）。",
+         "## 审核方法", "1. " + SNAPSHOT_GUIDANCE,
          "2. 带“⚠”的批注表示需要重点确认（近似匹配、按推荐默认处理、数值可疑等）。",
          "3. 可直接修改草稿内容，或在草稿中添加批注写修改意见；保存并关闭后告诉助手“确认定稿”或“按批注修改”。", "",
          "## 规划摘要"] + ["- " + s for s in plan["summary"]] + [""]

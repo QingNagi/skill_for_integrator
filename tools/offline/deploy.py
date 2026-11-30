@@ -133,6 +133,21 @@ def prepare(cache, stage, archive):
     return cache / (payload_id[:24] if WINDOWS else payload_id)
 
 
+def runtime_cache():
+    if os.environ.get("DI_RUNTIME_DIR"):
+        return Path(os.environ["DI_RUNTIME_DIR"])
+    if os.environ.get("DI_CACHE_DIR"):
+        return Path(os.environ["DI_CACHE_DIR"]) / "offline"
+    if WINDOWS:
+        if not os.environ.get("LOCALAPPDATA"):
+            raise ValueError("Set DI_RUNTIME_DIR or DI_CACHE_DIR to a writable directory when LOCALAPPDATA is unavailable")
+        base = Path(os.environ["LOCALAPPDATA"])
+    else:
+        xdg = os.environ.get("XDG_DATA_HOME")
+        base = Path(xdg) if xdg else Path.home() / ".local/share"
+    return base / NAME / "offline"
+
+
 def rename_entry(source, target):
     """A Windows file observer may briefly prevent an atomic directory rename."""
     for delay in (0.05, 0.1, 0.2, 0.4, 0.8, None):
@@ -235,6 +250,7 @@ def main():
     group.add_argument("--project-root", type=Path)
     group.add_argument("--user", action="store_true")
     parser.add_argument("--source-only", action="store_true")
+    parser.add_argument("--runtime-dir", type=Path, help="Runtime directory selected by the platform installer")
     parser.add_argument("--manifest", type=Path, required=True)
     args = parser.parse_args()
     root = (Path.home() if args.user else args.project_root).resolve(strict=True)
@@ -262,9 +278,7 @@ def main():
         extract(stage / source_name, stage, NAME)
         runtime = None
         if not args.source_only:
-            default = (Path(os.environ["LOCALAPPDATA"]) if WINDOWS else
-                       Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")))
-            cache = Path(os.environ.get("DI_RUNTIME_DIR") or default / NAME / "offline").resolve()
+            cache = (args.runtime_dir or runtime_cache()).resolve()
             protected = [root / host / "skills" for host in HOSTS] + [root / "skills"]
             if any(cache.is_relative_to(path.resolve()) for path in protected):
                 raise ValueError("Choose a runtime location outside host skills directories")

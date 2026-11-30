@@ -24,7 +24,7 @@ import zipfile
 from . import __version__
 from .common import DIError, ReviewBlocked, TOOL_AUTHOR, cache_hasher, ensure_dir, file_sha1, read_json, write_json
 from .content import Model, load_model
-from .filetypes import DOC_TYPES
+from .filetypes import DOC_TYPES, FINAL_FORMATS, final_formats
 from .names import artifact_stem, final_name, fit_name, snapshot_names, units
 from . import fs
 
@@ -77,7 +77,7 @@ class Job:
         data = {"version": 1, "skill_version": __version__, "workspace": fs.plain(os.getcwd()),
                 "stem": artifact_stem(stem), "created": datetime.datetime.now().isoformat(timespec="seconds"), "task": task or "",
                 "target": {"path": target}, "sources": [{"alias": "S%d" % (i + 1), "path": p} for i, p in enumerate(srcs.values())],
-                "profile": profile or "default", "formats": formats or [], "cache": os.path.join(out_root, "_缓存")}
+                "profile": profile or "default", "formats": final_formats(formats), "cache": os.path.join(out_root, "_缓存")}
         job = cls(d, data=data)
         if handoff_batch:
             job.data["handoff_batch"] = str(handoff_batch)
@@ -175,7 +175,7 @@ class Job:
             return []
         draft = draft or self.p("草稿", fit_name(self.stem, "_草稿_v1.docx"))
         finals = finals if finals is not None else [self.final_path(f) for f in
-                 dict.fromkeys(["docx", *self.data.get("formats", [])]) if f in ("docx", "doc", "pdf", "rtf", "md")]
+                 dict.fromkeys(["docx", *final_formats(self.data.get("formats"))]) if f in FINAL_FORMATS]
         models = self.source_models()
         names = snapshot_names((alias, item.m["path"], item.m["work"]) for alias, item in models.items())
         snapshots = [self.p("草稿", "源文件快照", name) for name in names.values()]

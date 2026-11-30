@@ -2,6 +2,8 @@
 
 把规范、任务书或测试数据填入已有的 Word 模板，交付带来源批注的草稿、来源快照和审核报告。审核人确认后才生成终稿。旧名为 `doc-integrator`。
 
+第一次交给内网 Agent 使用，可照手册配置一个附件，用随包的 DEMO4100 来件出稿，再按样品号核对四个读数和两个留空格。[使用手册与产物说明](tools/offline/guide.md) · [五份演示来件](tools/offline/examples/demo4100)
+
 ## 内网首次使用
 
 Windows x64、Linux x86_64 和 Linux aarch64 各有独立的运行时套装，均使用同一份技能指令。离线套装包括 Python、PDF 后端和中英文 OCR；旧版 Word/Excel 文档转换与 PDF 导出使用目标机已有的办公软件。

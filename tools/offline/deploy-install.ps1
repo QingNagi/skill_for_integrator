@@ -27,6 +27,19 @@ Confirm-ReleaseFile 'deploy.py' $helper
 $arguments = @('-I', '-B', '-X', 'utf8', $helper, '--manifest', $manifest)
 if ($User) { $arguments += '--user' } else { $arguments += @('--project-root', $ProjectRoot) }
 if ($SourceOnly) { $arguments += '--source-only' }
+else {
+    $cache = if ($env:DI_RUNTIME_DIR) {
+        $env:DI_RUNTIME_DIR
+    } elseif ($env:DI_CACHE_DIR) {
+        Join-Path $env:DI_CACHE_DIR 'offline'
+    } else {
+        $local = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [Environment]::GetFolderPath('LocalApplicationData') }
+        if (!$local) { throw 'Set DI_RUNTIME_DIR or DI_CACHE_DIR to a writable directory when local application data is unavailable.' }
+        Join-Path $local 'traced-template-fill\offline'
+    }
+    $cache = [IO.Path]::GetFullPath($cache)
+    $arguments += @('--runtime-dir', $cache)
+}
 $python = Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($python -and $python.Source -notmatch '\\Microsoft\\WindowsApps\\python.exe$') {
     & $python.Source -I -c 'import sys; sys.exit(sys.version_info < (3,10))'
@@ -37,11 +50,7 @@ if ($python -and $python.Source -notmatch '\\Microsoft\\WindowsApps\\python.exe$
 }
 if ($SourceOnly) { throw 'Source-only installation requires Python 3.10+' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$cache = if ($env:DI_RUNTIME_DIR) { $env:DI_RUNTIME_DIR } else {
-    $local = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [Environment]::GetFolderPath('LocalApplicationData') }
-    Join-Path $local 'traced-template-fill\offline'
-}
-$tempBase = [IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($cache)).FullName
+$tempBase = [IO.Directory]::CreateDirectory($cache).FullName
 $work = [IO.Directory]::CreateDirectory((Join-Path $tempBase ('ttf-' + [guid]::NewGuid().ToString('N'))))
 try {
     $archive = 'traced-template-fill-runtime-win64.zip'

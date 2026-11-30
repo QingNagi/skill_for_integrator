@@ -68,7 +68,11 @@ class WindowsKitTests(unittest.TestCase):
                 with zipfile.ZipFile(io.BytesIO(candidates[0])) as outer:
                     if runtime_only:
                         self.assertTrue(all(name.startswith(prefix) for name in outer.namelist()))
+                        self.assertNotIn(prefix + "guide.md", outer.namelist())
                     else:
+                        for rel in kit.bundle.USER_GUIDE_FILES:
+                            file = Path(kit.bundle.HERE) / "offline" / rel
+                            self.assertEqual(outer.read(prefix + rel), file.read_bytes())
                         for name in ("SKILL.md", "README.md", "run.cmd", "payload.sha256"):
                             self.assertIn(prefix + name, outer.namelist())
                         section = "收到一个技能附件时"

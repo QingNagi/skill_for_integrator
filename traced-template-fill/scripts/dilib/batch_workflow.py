@@ -49,7 +49,7 @@ def create_jobs(a, rows, path, state):
         job = Job.create(str(base / target), [str(base / s) for s in sources], out_root=str(path.parent),
                          task=row.get("任务") or row.get("task") or a.task or "",
                          profile=row.get("排版") or row.get("profile"), test_rules=str(base / rules) if rules else None,
-                         formats=formats if isinstance(formats, list) else list(filter(None, formats.split(","))),
+                         formats=formats,
                          handoff_batch=path if state.get("handoff") else None)
         state["jobs"].append(job.dir)
         attached = row.get("证据") or row.get("evidence")
