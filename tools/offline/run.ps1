@@ -92,7 +92,13 @@ function Invoke-OfflinePython {
     $native.StandardOutputEncoding = [Text.Encoding]::UTF8
     $native.StandardErrorEncoding = [Text.Encoding]::UTF8
     $native.Arguments = (@($Arguments | ForEach-Object {
-        $quoted = [regex]::Replace([string] $_, '(\\*)"', '$1$1\"')
+        $value = [string] $_
+        if ($value -eq '') { '""'; return }
+        # Leave simple flags such as -3 unquoted: the Windows py launcher treats a
+        # quoted "-3" as an argument to the selected interpreter instead of its own
+        # version selector.
+        if ($value -notmatch '[\s"]') { $value; return }
+        $quoted = [regex]::Replace($value, '(\\*)"', '$1$1\"')
         '"' + [regex]::Replace($quoted, '(\\+)$', '$1$1') + '"'
     }) -join ' ')
     if ($BundledDefaults) {

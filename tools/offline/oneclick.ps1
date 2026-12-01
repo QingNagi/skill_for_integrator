@@ -204,6 +204,7 @@ try {
         }
         if (!$verified) { throw '没有通过 SHA-256 校验的 Windows 运行时包。' }
         $python = Expand-BootstrapPython $archiveCopy $temp
+        $pyPrefix = @()
         if (-not [IO.File]::Exists($python)) { throw '运行时包缺少 Python 解释器。' }
         $env:DI_INSTALL_BOOTSTRAP = '1'
         Write-Host "使用运行时包自带的 Python：$python"
