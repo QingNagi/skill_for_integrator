@@ -209,6 +209,7 @@ def build_kit(arch, out, sources, vendor, runtime_only=False):
             if not runtime_only:
                 for rel in USER_GUIDE_FILES:
                     put_file(archive, top + rel, REPO / "tools/offline" / rel)
+                put_file(archive, top + "使用手册.md", REPO / "tools/offline" / "guide.md")
             put_bytes(archive, top + "run.sh", launcher.encode("utf-8"), 0o755)
             put_bytes(archive, top + "payload.sha256", (payload_sha + "\n").encode("ascii"))
             put_file(archive, top + "payload.tar.gz", payload)

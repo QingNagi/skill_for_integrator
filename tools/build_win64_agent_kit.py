@@ -105,6 +105,9 @@ def build_kit(output, sources, vendor=None, runtime_only=False):
                 put(archive, top + "run.ps1", launcher.encode("utf-8-sig"))
                 for name in ("install.ps1", "README.md", *bundle.USER_GUIDE_FILES):
                     put(archive, top + name, templates / name)
+                # The complete kit carries the same manual under both the descriptive
+                # Chinese name and the historical guide.md name.
+                put(archive, top + "使用手册.md", templates / "guide.md")
                 put(archive, top + "run.sh", (templates / "windows-bash.sh").read_text(encoding="utf-8"))
                 docs = [root / "SKILL.md", root / "vendor/README.md", root / "THIRD_PARTY_NOTICES.md"]
                 if (root / "LICENSE").is_file():
