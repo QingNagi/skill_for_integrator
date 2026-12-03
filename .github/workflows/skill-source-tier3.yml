@@ -46,7 +46,8 @@ jobs:
           import sys
           from skillevaluator.reporting.base import assess_tier3_evidence
 
-          reports = list(Path(sys.argv[1]).glob("*/report.html"))
+          # The evaluator's latest link points to the timestamped report.
+          reports = sorted({path.resolve(strict=True) for path in Path(sys.argv[1]).glob("*/report.html")})
           if len(reports) != 1:
               sys.exit(f"Expected one official Tier 3 report, found {len(reports)}")
           # In 1.2.1 raw result.json stores trial results. The native HTML report
