@@ -12,7 +12,7 @@ Windows x64、Linux x86_64 和 Linux aarch64 各有独立的运行时套装，�
 
 Linux 请使用与架构匹配的完整离线包，或在已装 Python 3.10+ 的机器上运行 `deploy/install-claude-code.sh`。[版本记录](CHANGELOG.md) · [内网使用手册](tools/offline/README.md) · [1.4.1 验收记录](qa/reports/1.4.1.md)
 
-Windows x64 的分支 ZIP 可以原样交给内网 Agent，按包内说明安装到当前项目。[复制给 Agent 的一句话](安装说明.md#打包发给其他电脑)
+Windows x64 的分支 ZIP 可以原样交给能执行本地命令的内网 Agent，按包内说明安装到当前项目。[复制给 Agent 的一句话](安装说明.md#给-agent-的一句话安装)
 
 也可把对应平台的完整 ZIP 或 tar.gz 交给 Agent。包内的 `SKILL.md` 和 `README.md` 说明如何配置到当前宿主并运行自检。已有 Python 3.10+ 且只需 DOCX/XLSX 和文本时，可以单独传源码 ZIP。[平台完整包操作步骤](tools/offline/README.md#收到一个技能附件时)
 

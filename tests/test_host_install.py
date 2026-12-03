@@ -146,6 +146,48 @@ class HostInstallTests(unittest.TestCase):
             with self.subTest("explicit interpreter takes precedence"):
                 assert_selected(alias, commands[entry.name])
 
+    @unittest.skipUnless(os.name == "nt", "Windows py.exe version selector")
+    def test_windows_formal_installer_passes_py_selector_unquoted(self):
+        system = Path(os.environ["SystemRoot"]) / "System32"
+        powershell = system / "WindowsPowerShell/v1.0/powershell.exe"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shim = root / "compile.ps1"
+            # Model the launcher before CRT argument decoding. A quoted "-3"
+            # would be forwarded to Python even though Main receives "-3".
+            shim.write_text(
+                """$ErrorActionPreference = 'Stop'
+$source = @'
+using System;
+public static class Launcher {
+    public static int Main(string[] args) {
+        if (args[0] != "-3" || !Environment.CommandLine.Contains(" -3 ")) return 12;
+        if (args[2] == "-c") return 0;
+        Console.WriteLine(args[Array.IndexOf(args, "--project-root") + 1]);
+        return 0;
+    }
+}
+'@
+Add-Type -TypeDefinition $source -OutputAssembly (Join-Path $PSScriptRoot 'py.exe') -OutputType ConsoleApplication
+""", encoding="ascii")
+            ps = [str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
+            subprocess.run(ps + [str(shim)], cwd=root, check=True, capture_output=True, timeout=30)
+            installer = root / "install.ps1"
+            content = (TOOLS / "offline/deploy-install.ps1").read_text("utf-8")
+            installer.write_bytes(content.replace("@TAG@", "test").encode())
+            helper = root / "deploy.py"
+            helper.write_text("# synthetic helper\n", encoding="ascii")
+            (root / "SHA256SUMS-test.txt").write_text(
+                hashlib.sha256(helper.read_bytes()).hexdigest() + "  deploy.py\n", encoding="ascii")
+            project = root / "project with spaces"
+            project.mkdir()
+            env = dict(os.environ, PATH=os.pathsep.join(map(str, (root, system))))
+            project_arg = str(project) + os.sep
+            result = subprocess.run(ps + [str(installer), "-SourceOnly", "-ProjectRoot", project_arg],
+                                    cwd=root, env=env, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.decode().strip(), project_arg)
+
     def test_install_twice_with_legacy_rules_and_shared_claude_entry(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

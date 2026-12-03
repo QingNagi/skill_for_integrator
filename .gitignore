@@ -8,3 +8,5 @@ __pycache__/
 /traced-template-fill/vendor/wheels/
 /traced-template-fill/vendor/_unpacked/
 /traced-template-fill/vendor/ocr/
+/tools/offline/examples/stm32_selection/整合输出/
+/tools/offline/examples/stm32_selection/step[1-4]-*.json

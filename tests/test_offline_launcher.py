@@ -270,6 +270,22 @@ class LauncherTests(unittest.TestCase):
         self.env.pop("PATHEXT", None)
         self.verify_output(self.call())
 
+    def test_powershell_keeps_an_accessible_location_and_falls_back_when_unavailable(self):
+        alternate = self.base / "other directory"
+        alternate.mkdir()
+        driver = self.driver.read_text(encoding="ascii")
+        change_location = "Set-Location -LiteralPath $env:DI_TEST_CWD\n"
+        self.driver.write_text(change_location + driver, encoding="ascii")
+        active = self.call(DI_TEST_CWD=str(alternate))
+        self.assertEqual(active.returncode, 0, active.stderr)
+        cwd, arguments = json.loads(active.stdout.decode("utf-8-sig"))
+        self.assertTrue(alternate.samefile(cwd), cwd)
+        self.assertEqual(arguments, self.values)
+
+        remove_location = "[IO.Directory]::Delete($env:DI_TEST_CWD)\n"
+        self.driver.write_text(change_location + remove_location + driver, encoding="ascii")
+        self.verify_output(self.call(DI_TEST_CWD=str(alternate)))
+
     def test_cmd_publishes_after_a_short_lived_stage_handle(self):
         marker = self.base / "stage-file-held"
         first = self.call_cmd("--help", DI_TEST_STAGE_LOCK=str(marker))

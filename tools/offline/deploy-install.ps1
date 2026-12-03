@@ -28,7 +28,11 @@ function Invoke-InstallerPython([string] $Executable, [string[]] $Arguments) {
     $native.WorkingDirectory = [Environment]::CurrentDirectory
     $native.UseShellExecute = $false
     $native.Arguments = (@($Arguments | ForEach-Object {
-        $quoted = [regex]::Replace([string] $_, '(\\*)"', '$1$1\"')
+        $value = [string] $_
+        if ($value -eq '') { '""'; return }
+        # The legacy py launcher requires an unquoted version selector such as -3.
+        if ($value -notmatch '[\s"]') { $value; return }
+        $quoted = [regex]::Replace($value, '(\\*)"', '$1$1\"')
         '"' + [regex]::Replace($quoted, '(\\+)$', '$1$1') + '"'
     }) -join ' ')
     $process = [Diagnostics.Process]::Start($native)

@@ -10,6 +10,8 @@
 - 完整包附入门手册、真实生成文件的标注截图和交付规范。修正 Linux 行为测试及 Tier 2 比较目录的类型参数。
 - 完整离线包在 `guide.md` 之外同时提供 `使用手册.md`，收件人打开包即可看到中文手册。
 - 修复完全没有系统 Python 时的一键安装：从运行时包解出 Python 后清除 `py -3` 前缀；启动器只给含空格或引号的参数加引号，避免 `py.exe` 把带引号的 `-3` 传给解释器。
+- 正式发行包的 `install.ps1` 支持只有 Windows `py.exe` 启动器的电脑。完整离线包的 `run.ps1` 会在 PowerShell 当前目录不可访问时使用进程的工作目录。
+- STM32 示例的三份 PDF 输入放到 `sources/`，运行时再生成来源快照和缓存。Windows PowerShell 5.1 可在默认下载目录解压分支 ZIP。
 - 终稿交付格式改为可控：默认只交付 DOCX；`--format pdf/md/xlsx/original/doc/rtf` 只交付用户要求的格式，任务目录始终保留 DOCX 主稿。`original` 按用户提供的模板扩展名选择 DOC/RTF/DOCX。
 - 新增 XLSX 终稿导出：正文放在“正文”工作表，每个 Word 表格放在独立工作表，保留合并单元格、行列宽度和文本/数值类型。适合需要 Excel 数据的审核和再加工。
 - 任务原话中出现“输出/导出/生成 PDF、Markdown、Excel、原模板格式”等明确交付要求时，`final` 自动选择对应格式；仅提到“源文件是 PDF/Excel”不会改变交付格式。

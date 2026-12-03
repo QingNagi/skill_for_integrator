@@ -80,7 +80,15 @@ function Test-OfflineReady {
 
 function Invoke-OfflinePython {
     param([string] $Python, [string[]] $Arguments, [ref] $ExitCode, [switch] $BundledDefaults, [string] $CheckTemp,
-          [string] $WorkingDirectory = (Get-Location).ProviderPath)
+          [string] $WorkingDirectory)
+    $processDirectory = [Environment]::CurrentDirectory
+    $useCallerDirectory = -not $WorkingDirectory
+    if ($useCallerDirectory) {
+        $location = Get-Location
+        $WorkingDirectory = if ($location.Provider.Name -eq 'FileSystem' -and $location.ProviderPath) {
+            $location.ProviderPath
+        } else { $processDirectory }
+    }
     # Windows PowerShell 5.1 drops empty argv entries and embedded quotes in native
     # calls. Quote each token according to the Windows argv rules on every host.
     $native = [Diagnostics.ProcessStartInfo]::new()
@@ -111,7 +119,19 @@ function Invoke-OfflinePython {
             $native.EnvironmentVariables[$name] = $CheckTemp
         }
     }
-    $process = [Diagnostics.Process]::Start($native)
+    try {
+        $process = [Diagnostics.Process]::Start($native)
+    } catch {
+        $cause = $_.Exception.GetBaseException()
+        # PowerShell can report a provider path that AppContainer rejects as
+        # a process directory. Win32 error 267 means no child was started.
+        if (-not $useCallerDirectory -or $WorkingDirectory -eq $processDirectory -or
+            $cause -isnot [ComponentModel.Win32Exception] -or $cause.NativeErrorCode -ne 267) {
+            throw
+        }
+        $native.WorkingDirectory = $processDirectory
+        $process = [Diagnostics.Process]::Start($native)
+    }
     try {
         $stderr = $process.StandardError.ReadToEndAsync()
         while ($null -ne ($line = $process.StandardOutput.ReadLine())) { Write-Output $line }
